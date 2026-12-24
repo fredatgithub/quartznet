@@ -92,5 +92,14 @@
     <Compile Include="../Quartz/Util/SerializationInfoExtensions.cs" Link="Cron/Util/SerializationInfoExtensions.cs" />
     <Compile Include="../Quartz/Util/SpanSplitExtensions.cs" Link="Cron/Util/SpanSplitExtensions.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageVersion Update="Meziantou.Analyzer" Version="3.0.362" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Update="Meziantou.Analyzer">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
 
 </Project>

@@ -90,6 +90,7 @@
     -->
     <PackageVersion Include="Marten" Version="9.45.0" />
     <PackageVersion Include="MELT" Version="2.0.1" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
     <!--
       The MCP client Quartz.Tests.AspNetCore calls Quartz.Mcp with. At the server's floor, and moved with it:
       ModelContextProtocol.AspNetCore depends on this package at its own version, so a test client ahead of
@@ -206,7 +207,6 @@
     <PackageVersion Include="WolverineFx.SqlServer" Version="6.64.2" />
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.64.2" />
   </ItemGroup>
-
   <!--
     The floors a consumer inherits. Every version below is copied verbatim into a shipped package's
     nuspec as a minimum, and NuGet resolves a minimum by raising everything else to meet it: an
@@ -370,7 +370,6 @@
     -->
     <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
-
   <!--
     The other .NET schedulers Quartz is compared to, referenced by src/Quartz.Benchmark.Competitors and
     by nothing else. The EF Core providers TickerQ runs on are with the test rows above, because
@@ -392,7 +391,6 @@
     <PackageVersion Include="TickerQ" Version="10.4.0" />
     <PackageVersion Include="TickerQ.EntityFrameworkCore" Version="10.4.0" />
   </ItemGroup>
-
   <ItemGroup>
     <GlobalPackageReference Include="Meziantou.Analyzer" Version="3.0.359" />
   </ItemGroup>
