@@ -19,64 +19,57 @@
 
 #endregion
 
-using System;
-using System.Threading.Tasks;
-
 using Quartz.Impl;
-using Quartz.Logging;
 
-namespace Quartz.Examples.Example16
+namespace Quartz.Examples.Example16;
+
+/// <summary>
+/// This example will show hot to run asynchronous jobs.
+/// </summary>
+/// <author>Marko Lahma</author>
+public class RunningAsynchronousJobsExample : IExample
 {
-    /// <summary>
-    /// This example will show hot to run asynchronous jobs.
-    /// </summary>
-    /// <author>Marko Lahma</author>
-    public class RunningAsynchronousJobsExample : IExample
+    public virtual async Task Run()
     {
-        public virtual async Task Run()
-        {
-            ILog log = LogProvider.GetLogger(typeof(RunningAsynchronousJobsExample));
+        StdSchedulerFactory sf = new StdSchedulerFactory();
+        IScheduler sched = await sf.GetScheduler();
 
-            ISchedulerFactory sf = new StdSchedulerFactory();
-            IScheduler sched = await sf.GetScheduler();
+        Console.WriteLine("------- Initialization Complete -----------");
 
-            log.Info("------- Initialization Complete -----------");
+        Console.WriteLine("------- Scheduling Jobs -------------------");
 
-            log.Info("------- Scheduling Jobs -------------------");
+        IJobDetail job = JobBuilder
+            .Create<AsyncJob>()
+            .WithIdentity("asyncJob")
+            .Build();
 
-            IJobDetail job = JobBuilder
-                .CreateForAsync<AsyncJob>()
-                .WithIdentity("asyncJob")
-                .Build();
+        ITrigger trigger = TriggerBuilder.Create()
+            .WithIdentity("triggerForAsyncJob")
+            .StartAt(DateTimeOffset.UtcNow.AddSeconds(1))
+            .WithSimpleSchedule(x => x.WithIntervalInSeconds(20).RepeatForever())
+            .Build();
 
-            ITrigger trigger = TriggerBuilder.Create()
-                .WithIdentity("triggerForAsyncJob")
-                .StartAt(DateTimeOffset.UtcNow.AddSeconds(1))
-                .WithSimpleSchedule(x => x.WithIntervalInSeconds(20).RepeatForever())
-                .Build();
+        await sched.ScheduleJob(job, trigger);
 
-            await sched.ScheduleJob(job, trigger);
+        Console.WriteLine("------- Starting Scheduler ----------------");
 
-            log.Info("------- Starting Scheduler ----------------");
+        // start the schedule
+        await sched.Start();
 
-            // start the schedule
-            await sched.Start();
+        Console.WriteLine("------- Started Scheduler -----------------");
 
-            log.Info("------- Started Scheduler -----------------");
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        Console.WriteLine("------- Cancelling job via scheduler.Interrupt() -----------------");
+        await sched.Interrupt(job.Key);
 
-            await Task.Delay(TimeSpan.FromSeconds(5));
-            log.Info("------- Cancelling job via scheduler.Interrupt() -----------------");
-            await sched.Interrupt(job.Key);
+        Console.WriteLine("------- Waiting five minutes... -----------");
 
-            log.Info("------- Waiting five minutes... -----------");
+        // wait five minutes to give our job a chance to run
+        await Task.Delay(TimeSpan.FromMinutes(5));
 
-            // wait five minutes to give our job a chance to run
-            await Task.Delay(TimeSpan.FromMinutes(5));
-
-            // shut down the scheduler
-            log.Info("------- Shutting Down ---------------------");
-            await sched.Shutdown(true);
-            log.Info("------- Shutdown Complete -----------------");
-        }
+        // shut down the scheduler
+        Console.WriteLine("------- Shutting Down ---------------------");
+        await sched.Shutdown(true);
+        Console.WriteLine("------- Shutdown Complete -----------------");
     }
 }

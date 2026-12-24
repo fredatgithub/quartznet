@@ -19,157 +19,356 @@
 
 #endregion
 
-using System;
-
-using NUnit.Framework;
-
 using Quartz.Impl.Triggers;
 using Quartz.Spi;
-using Quartz.Util;
 
-namespace Quartz.Tests.Unit
+using TimeZoneConverter;
+
+namespace Quartz.Tests.Unit;
+
+/// <summary>
+/// Tests for CronTrigger.
+/// </summary>
+/// <author>Marko Lahma (.NET)</author>
+[NonParallelizable]
+public class CronTriggerTest
 {
     /// <summary>
-    /// Tests for CronTrigger.
+    /// Tests the cron trigger time zone should change when changed.
     /// </summary>
-    /// <author>Marko Lahma (.NET)</author>
-    [TestFixture]
-    public class CronTriggerTest
+    [Test]
+    [Category("windowstimezoneid")]
+    public void TestCronTriggerTimeZone_TimeZoneShouldChangeWhenChanged()
     {
-        /// <summary>
-        /// Tests the cron trigger time zone should change when changed.
-        /// </summary>
-        [Test]
-        [Category("windowstimezoneid")]
-        public void TestCronTriggerTimeZone_TimeZoneShouldChangeWhenChanged()
+        string tzStr = "FLE Standard Time";
+        if (TimeZoneInfo.Local.Id == tzStr)
         {
-            string tzStr = "FLE Standard Time";
-            if (TimeZoneInfo.Local.Id == tzStr)
-            {
-                tzStr = "GMT Standard Time";
-            }
-            TimeZoneInfo tz = TimeZoneUtil.FindTimeZoneById(tzStr);
-            CronTriggerImpl trigger = new CronTriggerImpl();
-            trigger.Name = "Quartz-579";
-            trigger.Group = SchedulerConstants.DefaultGroup;
-            trigger.TimeZone = tz;
-            trigger.CronExpressionString = "0 0 12 * * ?";
-            Assert.AreEqual(tz, trigger.TimeZone, "TimeZone was changed");
+            tzStr = "GMT Standard Time";
         }
+        TimeZoneInfo tz = TZConvert.GetTimeZoneInfo(tzStr);
+        CronTriggerImpl trigger = new CronTriggerImpl();
+        trigger.Key = new TriggerKey("Quartz-579", SchedulerConstants.DefaultGroup);
+        trigger.TimeZone = tz;
+        trigger.CronExpressionString = "0 0 12 * * ?";
+        Assert.That(trigger.TimeZone, Is.EqualTo(tz), "TimeZone was changed");
+    }
 
-        [Test]
-        public void BasicCronTriggerTest()
+    [Test]
+    [Category("windowstimezoneid")]
+    public void TestCronTriggerTimeZoneWillFire()
+    {
+        string tzId = "GMT Standard Time";
+        TimeZoneInfo tz = TZConvert.GetTimeZoneInfo(tzId);
+        TimeSpan tzOffset = tz.BaseUtcOffset;
+        DateTimeOffset startDate = new DateTimeOffset(new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc), tzOffset);
+        DateTimeOffset expectedFire = startDate.AddHours(5).AddMinutes(50);
+
+        CronTriggerImpl trigger = new CronTriggerImpl();
+        trigger.Key = new TriggerKey("Quartz-Custom", SchedulerConstants.DefaultGroup);
+        trigger.TimeZone = tz;
+        trigger.CronExpressionString = "0 50 5,11,17,23 ? * *";
+        trigger.StartTimeUtc = startDate;
+
+        Assert.Multiple(() =>
         {
-            CronTriggerImpl trigger = new CronTriggerImpl();
-            trigger.Name = "Quartz-Sample";
-            trigger.Group = SchedulerConstants.DefaultGroup;
-            trigger.CronExpressionString = "0 0 12 1 1 ? 2099";
-            trigger.StartTimeUtc = new DateTimeOffset(2099, 1, 1, 12, 0, 1, TimeSpan.Zero);
-            trigger.EndTimeUtc = new DateTimeOffset(2099, 1, 1, 12, 0, 1, TimeSpan.Zero);
+            Assert.That(trigger.GetFireTimeAfter(startDate), Is.EqualTo(expectedFire), $"Expected to fire at {expectedFire}");
+            Assert.That(trigger.WillFireOn(expectedFire), Is.True, $"Expected to fire at {expectedFire}");
+            Assert.That(trigger.WillFireOn(expectedFire.AddHours(6)), Is.True, $"Expected to fire at {expectedFire}");
+            Assert.That(trigger.WillFireOn(expectedFire.AddHours(12)), Is.True, $"Expected to fire at {expectedFire}");
+            Assert.That(trigger.WillFireOn(expectedFire.AddHours(18)), Is.True, $"Expected to fire at {expectedFire}");
+            Assert.That(trigger.WillFireOn(expectedFire.AddHours(24)), Is.True, $"Expected to fire at {expectedFire}");
+        });
+    }
 
-            Assert.IsNull(trigger.ComputeFirstFireTimeUtc(null));
-        }
+    [Test]
+    public void BasicCronTriggerTest()
+    {
+        CronTriggerImpl trigger = new CronTriggerImpl();
+        trigger.Key = new TriggerKey("Quartz-Sample", SchedulerConstants.DefaultGroup);
+        trigger.CronExpressionString = "0 0 12 1 1 ? 2099";
+        trigger.StartTimeUtc = new DateTimeOffset(2099, 1, 1, 12, 0, 1, TimeSpan.Zero);
+        trigger.EndTimeUtc = new DateTimeOffset(2099, 1, 1, 12, 0, 1, TimeSpan.Zero);
 
-        [Test]
-        public void TestPrecision()
+        Assert.That(trigger.ComputeFirstFireTimeUtc(null), Is.Null);
+    }
+
+    [Test]
+    public void TestPrecision()
+    {
+        IOperableTrigger trigger = new CronTriggerImpl();
+        trigger.StartTimeUtc = new DateTime(1982, 6, 28, 13, 5, 5, 233);
+        Assert.Multiple(() =>
         {
-            IOperableTrigger trigger = new CronTriggerImpl();
-            trigger.StartTimeUtc = new DateTime(1982, 6, 28, 13, 5, 5, 233);
-            Assert.IsFalse(trigger.HasMillisecondPrecision);
-            Assert.AreEqual(0, trigger.StartTimeUtc.Millisecond);
-        }
+            Assert.That(trigger.HasMillisecondPrecision, Is.False);
+            Assert.That(trigger.StartTimeUtc.Millisecond, Is.EqualTo(0));
+        });
+    }
 
-        [Test]
-        public void TestClone()
+    [Test]
+    public void TestClone()
+    {
+        CronTriggerImpl trigger = new CronTriggerImpl();
+        trigger.Key = new TriggerKey("test", "testGroup");
+        trigger.CronExpressionString = "0 0 12 * * ?";
+        ICronTrigger trigger2 = (ICronTrigger) trigger.Clone();
+        Assert.Multiple(() =>
         {
-            CronTriggerImpl trigger = new CronTriggerImpl();
-            trigger.Name = "test";
-            trigger.Group = "testGroup";
-            trigger.CronExpressionString = "0 0 12 * * ?";
-            ICronTrigger trigger2 = (ICronTrigger) trigger.Clone();
-
-            Assert.AreEqual(trigger, trigger2, "Cloning failed");
+            Assert.That(trigger2, Is.EqualTo(trigger), "Cloning failed");
 
             // equals() doesn't test the cron expression
-            Assert.AreEqual("0 0 12 * * ?", trigger2.CronExpressionString, "Cloning failed for the cron expression");
+            Assert.That(trigger2.CronExpressionString, Is.EqualTo("0 0 12 * * ?"), "Cloning failed for the cron expression");
+        });
+    }
+
+    // http://jira.opensymphony.com/browse/QUARTZ-558
+    [Test]
+    public void TestQuartz558()
+    {
+        CronTriggerImpl trigger = new CronTriggerImpl();
+        trigger.Key = new TriggerKey("test", "testGroup");
+        ICronTrigger trigger2 = (ICronTrigger) trigger.Clone();
+
+        Assert.That(trigger2, Is.EqualTo(trigger), "Cloning failed");
+    }
+
+    [Test]
+    public void TestMisfireInstructionValidity()
+    {
+        CronTriggerImpl trigger = new CronTriggerImpl();
+
+        try
+        {
+            trigger.MisfireInstruction = MisfireInstruction.IgnoreMisfirePolicy;
+            trigger.MisfireInstruction = MisfireInstruction.SmartPolicy;
+            trigger.MisfireInstruction = MisfireInstruction.CronTrigger.DoNothing;
+            trigger.MisfireInstruction = MisfireInstruction.CronTrigger.FireOnceNow;
+        }
+        catch (Exception)
+        {
+            Assert.Fail("Unexpected exception while setting misfire instruction.");
         }
 
-        // http://jira.opensymphony.com/browse/QUARTZ-558
-        [Test]
-        public void TestQuartz558()
+        try
         {
-            CronTriggerImpl trigger = new CronTriggerImpl();
-            trigger.Name = "test";
-            trigger.Group = "testGroup";
-            ICronTrigger trigger2 = (ICronTrigger) trigger.Clone();
+            trigger.MisfireInstruction = MisfireInstruction.CronTrigger.DoNothing + 1;
 
-            Assert.AreEqual(trigger, trigger2, "Cloning failed");
+            Assert.Fail("Expected exception while setting invalid misfire instruction but did not get it.");
         }
-
-        [Test]
-        public void TestMisfireInstructionValidity()
+        catch (Exception ex)
         {
-            CronTriggerImpl trigger = new CronTriggerImpl();
-
-            try
+            if (ex is AssertionException)
             {
-                trigger.MisfireInstruction = MisfireInstruction.IgnoreMisfirePolicy;
-                trigger.MisfireInstruction = MisfireInstruction.SmartPolicy;
-                trigger.MisfireInstruction = MisfireInstruction.CronTrigger.DoNothing;
-                trigger.MisfireInstruction = MisfireInstruction.CronTrigger.FireOnceNow;
-            }
-            catch (Exception)
-            {
-                Assert.Fail("Unexpected exception while setting misfire instruction.");
-            }
-
-            try
-            {
-                trigger.MisfireInstruction = MisfireInstruction.CronTrigger.DoNothing + 1;
-
-                Assert.Fail("Expected exception while setting invalid misfire instruction but did not get it.");
-            }
-            catch (Exception ex)
-            {
-                if (ex is AssertionException)
-                {
-                    throw;
-                }
+                throw;
             }
         }
+    }
 
-        [Test]
-        public void ShouldBeAbleToGetUnderlyingTriggerBuilder()
+    [Test]
+    public void ShouldBeAbleToGetUnderlyingTriggerBuilder()
+    {
+        DateTimeOffset startTime = new DateTimeOffset(2012, 12, 30, 0, 0, 0, TimeSpan.Zero);
+        DateTimeOffset endTime = new DateTimeOffset(2015, 1, 15, 0, 0, 0, TimeSpan.Zero);
+
+        var trigger = TriggerBuilder.Create().WithCronSchedule("0 0 12 * * ?")
+            .StartAt(startTime)
+            .EndAt(endTime)
+            .WithPriority(2)
+            .Build();
+        var triggerBuilder = trigger.GetTriggerBuilder();
+        var trigger2 = triggerBuilder.Build();
+
+        Assert.Multiple(() =>
         {
-            DateTimeOffset startTime = new DateTimeOffset(2012, 12, 30, 0, 0, 0, TimeSpan.Zero);
-            DateTimeOffset endTime = new DateTimeOffset(2015, 1, 15, 0, 0, 0, TimeSpan.Zero);
-
-            var trigger = TriggerBuilder.Create().WithCronSchedule("0 0 12 * * ?")
-                .StartAt(startTime)
-                .EndAt(endTime)
-                .WithPriority(2)
-                .Build();
-            var triggerBuilder = trigger.GetTriggerBuilder();
-            var trigger2 = triggerBuilder.Build();
-
             Assert.That(trigger.StartTimeUtc, Is.EqualTo(trigger2.StartTimeUtc));
             Assert.That(trigger.EndTimeUtc, Is.EqualTo(trigger2.EndTimeUtc));
             Assert.That(trigger.Priority, Is.EqualTo(trigger2.Priority));
-        }
+        });
+    }
 
-        [Test]
-        public void ShouldGetScheduleBuilderWithSameSettingsAsTrigger()
+    [Test]
+    public void ShouldGetScheduleBuilderWithSameSettingsAsTrigger()
+    {
+        var startTime = DateTimeOffset.UtcNow;
+        var endTime = DateTimeOffset.UtcNow.AddDays(1);
+        var trigger = new CronTriggerImpl("name", "group", "jobname", "jobgroup", startTime, endTime, "0 0 12 * * ?", TimeZoneInfo.Utc);
+        trigger.MisfireInstruction = MisfireInstruction.CronTrigger.FireOnceNow;
+        var scheduleBuilder = trigger.GetScheduleBuilder();
+
+        var cloned = (CronTriggerImpl) scheduleBuilder.Build();
+        Assert.Multiple(() =>
         {
-            var startTime = DateTimeOffset.UtcNow;
-            var endTime = DateTimeOffset.UtcNow.AddDays(1);
-            var trigger = new CronTriggerImpl("name", "group", "jobname", "jobgroup", startTime, endTime, "0 0 12 * * ?", TimeZoneInfo.Utc);
-            trigger.MisfireInstruction = MisfireInstruction.CronTrigger.FireOnceNow;
-            var scheduleBuilder = trigger.GetScheduleBuilder();
-
-            var cloned = (CronTriggerImpl) scheduleBuilder.Build();
             Assert.That(cloned.MisfireInstruction, Is.EqualTo(trigger.MisfireInstruction));
             Assert.That(cloned.TimeZone, Is.EqualTo(trigger.TimeZone));
             Assert.That(cloned.CronExpressionString, Is.EqualTo(trigger.CronExpressionString));
-        }
+        });
+    }
+
+    [Test]
+    public void TriggerWithBothStartAndEndDatesInPastShouldNotSchedule()
+    {
+        DateTimeOffset startDate = new DateTimeOffset(1970, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        DateTimeOffset endDate = new DateTimeOffset(2023, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        string cronExpression = "0 30 14 ? * MON,TUE,WED,THU,FRI *";
+
+        CronTriggerImpl trigger = new CronTriggerImpl();
+        trigger.Key = new TriggerKey("PastTrigger", SchedulerConstants.DefaultGroup);
+        trigger.CronExpressionString = cronExpression;
+        trigger.StartTimeUtc = startDate;
+        trigger.EndTimeUtc = endDate;
+        trigger.MisfireInstruction = MisfireInstruction.CronTrigger.FireOnceNow;
+
+        DateTimeOffset? firstFireTime = trigger.ComputeFirstFireTimeUtc(null);
+
+        Assert.That(firstFireTime, Is.Null, "Trigger with end date in the past should not schedule any fire time");
+        Assert.That(trigger.GetMayFireAgain(), Is.False, "Trigger should not fire again when end date is in the past");
+    }
+
+    [Test]
+    public void TriggerWithStartDateInPastButEndDateInFutureShouldSchedule()
+    {
+        DateTimeOffset startDate = new DateTimeOffset(2023, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        DateTimeOffset endDate = DateTimeOffset.UtcNow.AddYears(1);
+        string cronExpression = "0 30 14 ? * MON,TUE,WED,THU,FRI *";
+
+        CronTriggerImpl trigger = new CronTriggerImpl();
+        trigger.Key = new TriggerKey("ValidTrigger", SchedulerConstants.DefaultGroup);
+        trigger.CronExpressionString = cronExpression;
+        trigger.StartTimeUtc = startDate;
+        trigger.EndTimeUtc = endDate;
+
+        DateTimeOffset? firstFireTime = trigger.ComputeFirstFireTimeUtc(null);
+
+        Assert.That(firstFireTime, Is.Not.Null, "Trigger with future end date should schedule a fire time");
+        Assert.That(firstFireTime!.Value >= DateTimeOffset.UtcNow, Is.True, "Fire time should be in the future");
+        Assert.That(firstFireTime.Value <= endDate, Is.True, "Fire time should be before end date");
+        Assert.That(trigger.GetMayFireAgain(), Is.True, "Trigger should be able to fire again");
+
+        var now = DateTimeOffset.UtcNow;
+        DateTimeOffset? nextFireTime = trigger.GetFireTimeAfter(now);
+        Assert.That(nextFireTime, Is.Not.Null, "Should be able to get next fire time after now");
+        Assert.That(nextFireTime!.Value > now, Is.True, "Next fire time should be in the future");
+        Assert.That(nextFireTime.Value <= endDate, Is.True, "Next fire time should be before end date");
+    }
+
+    [Test]
+    public void TriggerWithEndDateEqualToStartDateShouldNotSchedule()
+    {
+        var sameDate = new DateTimeOffset(2020, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var cronExpression = "0 0 12 * * ?";
+
+        var trigger = new CronTriggerImpl
+        {
+            Key = new TriggerKey("SameDateTrigger", SchedulerConstants.DefaultGroup),
+            CronExpressionString = cronExpression,
+            StartTimeUtc = sameDate,
+            EndTimeUtc = sameDate
+        };
+
+        var firstFireTime = trigger.ComputeFirstFireTimeUtc(null);
+
+        Assert.That(firstFireTime, Is.Null, "ComputeFirstFireTimeUtc should return null when EndTimeUtc equals StartTimeUtc");
+    }
+
+    [Test]
+    public void RescheduledTriggerWithOldStartTimeShouldNotFireInPast()
+    {
+        // Simulate the issue from GitHub #764: rebuild a trigger via GetTriggerBuilder().Build()
+        // after it has been running. The rebuilt trigger should not compute a fire time in the past.
+        var pastStartTime = DateTimeOffset.UtcNow.AddHours(-1);
+
+        var originalTrigger = (IOperableTrigger) TriggerBuilder.Create()
+            .WithIdentity("trigger1", "group1")
+            .WithCronSchedule("0 */5 * ? * *",
+                cs => cs.WithMisfireHandlingInstructionDoNothing())
+            .StartAt(pastStartTime)
+            .Build();
+
+        // Rebuild via GetTriggerBuilder (preserves old StartTimeUtc, truncated to seconds by cron)
+        var rebuilt = (IOperableTrigger) originalTrigger.GetTriggerBuilder().Build();
+        Assert.That(rebuilt.StartTimeUtc, Is.LessThan(DateTimeOffset.UtcNow));
+
+        var firstFireTime = rebuilt.ComputeFirstFireTimeUtc(null);
+
+        Assert.That(firstFireTime, Is.Not.Null);
+        Assert.That(firstFireTime!.Value, Is.GreaterThanOrEqualTo(DateTimeOffset.UtcNow),
+            "Rebuilt trigger's first fire time must not be in the past");
+    }
+
+    [Test]
+    public void TriggerWithFutureStartTimeIsUnaffectedByPastGuard()
+    {
+        var futureStart = DateTimeOffset.UtcNow.AddHours(1);
+
+        var trigger = (IOperableTrigger) TriggerBuilder.Create()
+            .WithIdentity("trigger1", "group1")
+            .WithCronSchedule("0 */5 * ? * *")
+            .StartAt(futureStart)
+            .Build();
+
+        var firstFireTime = trigger.ComputeFirstFireTimeUtc(null);
+
+        Assert.That(firstFireTime, Is.Not.Null);
+        Assert.That(firstFireTime!.Value, Is.GreaterThanOrEqualTo(futureStart),
+            "Fire time should be on or after the future start time");
+    }
+
+    [Test]
+    public void DoNothing_AfterMisfire_YieldsStrictlyFutureFireTime()
+    {
+        // Cron: fire every 2 minutes at :00, :02, :04, etc.
+        // Misfire handling runs at 10:02:30. DoNothing must reschedule to the next
+        // time strictly after 'now' (10:04:00) and must not fire immediately, even
+        // though 10:02:00 is only 30s past due (#3096).
+        var startTime = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var frozenNow = new DateTimeOffset(2025, 1, 1, 10, 2, 30, TimeSpan.Zero);
+
+        var trigger = new CronTriggerImpl(new FixedTimeProvider(frozenNow))
+        {
+            Key = new TriggerKey("test", "test"),
+            CronExpressionString = "0 0/2 * * * ?",
+            StartTimeUtc = startTime,
+            MisfireInstruction = MisfireInstruction.CronTrigger.DoNothing
+        };
+        trigger.ComputeFirstFireTimeUtc(null);
+
+        trigger.UpdateAfterMisfire(null);
+
+        DateTimeOffset? nextFire = trigger.GetNextFireTimeUtc();
+        Assert.IsNotNull(nextFire);
+        Assert.That(nextFire.Value, Is.GreaterThan(frozenNow),
+            "Trigger must not fire immediately after misfire handling (#3096)");
+        Assert.That(nextFire.Value, Is.EqualTo(new DateTimeOffset(2025, 1, 1, 10, 4, 0, TimeSpan.Zero)),
+            "Should skip to the next fire time strictly after now");
+    }
+
+    [Test]
+    public void DoNothing_AfterMisfire_SkipsAllPastDueFireTimes()
+    {
+        // At 10:04:30 the fire times 10:00, 10:02 and 10:04 are all past due.
+        // DoNothing skips all of them - including 10:04 which is only 30s old -
+        // and reschedules to 10:06:00.
+        var startTime = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var frozenNow = new DateTimeOffset(2025, 1, 1, 10, 4, 30, TimeSpan.Zero);
+
+        var trigger = new CronTriggerImpl(new FixedTimeProvider(frozenNow))
+        {
+            Key = new TriggerKey("test", "test"),
+            CronExpressionString = "0 0/2 * * * ?",
+            StartTimeUtc = startTime,
+            MisfireInstruction = MisfireInstruction.CronTrigger.DoNothing
+        };
+        trigger.ComputeFirstFireTimeUtc(null);
+
+        trigger.UpdateAfterMisfire(null);
+
+        DateTimeOffset? nextFire = trigger.GetNextFireTimeUtc();
+        Assert.IsNotNull(nextFire);
+        Assert.That(nextFire.Value, Is.EqualTo(new DateTimeOffset(2025, 1, 1, 10, 6, 0, TimeSpan.Zero)),
+            "Should skip all past-due fire times and reschedule strictly after now");
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 }

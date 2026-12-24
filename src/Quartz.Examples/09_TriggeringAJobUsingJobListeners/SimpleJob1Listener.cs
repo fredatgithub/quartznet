@@ -19,65 +19,55 @@
 
 #endregion
 
-using System;
-using System.Threading;
-using System.Threading.Tasks;
+namespace Quartz.Examples.Example09;
 
-using Quartz.Logging;
-
-namespace Quartz.Examples.Example09
+/// <author>wkratzer</author>
+/// <author>Marko Lahma (.NET)</author>
+public class SimpleJob1Listener : IJobListener
 {
-    /// <author>wkratzer</author>
-    /// <author>Marko Lahma (.NET)</author>
-    public class SimpleJob1Listener : IJobListener
+    public virtual string Name => "job1_to_job2";
+
+    public virtual ValueTask JobToBeExecuted(
+        IJobExecutionContext inContext,
+        CancellationToken cancellationToken = default)
     {
-        private static readonly ILog log = LogProvider.GetLogger(typeof (SimpleJob1Listener));
+        Console.WriteLine("Job1Listener says: Job Is about to be executed.");
+        return default;
+    }
 
-        public virtual string Name => "job1_to_job2";
+    public virtual ValueTask JobExecutionVetoed(
+        IJobExecutionContext inContext,
+        CancellationToken canncellationToken = default)
+    {
+        Console.WriteLine("Job1Listener says: Job Execution was vetoed.");
+        return default;
+    }
 
-        public virtual Task JobToBeExecuted(
-            IJobExecutionContext inContext, 
-            CancellationToken canncellationToken)
+    public virtual async ValueTask JobWasExecuted(IJobExecutionContext inContext,
+        JobExecutionException? inException,
+        CancellationToken cancellationToken = default)
+    {
+        Console.WriteLine("Job1Listener says: Job was executed.");
+
+        // Simple job #2
+        IJobDetail job2 = JobBuilder.Create<SimpleJob2>()
+            .WithIdentity("job2")
+            .Build();
+
+        ITrigger trigger = TriggerBuilder.Create()
+            .WithIdentity("job2Trigger")
+            .StartNow()
+            .Build();
+
+        try
         {
-            log.Info("Job1Listener says: Job Is about to be executed.");
-            return TaskUtil.CompletedTask;
+            // schedule the job to run!
+            await inContext.Scheduler.ScheduleJob(job2, trigger, cancellationToken);
         }
-
-        public virtual Task JobExecutionVetoed(
-            IJobExecutionContext inContext,
-            CancellationToken canncellationToken)
+        catch (SchedulerException e)
         {
-            log.Info("Job1Listener says: Job Execution was vetoed.");
-            return TaskUtil.CompletedTask;
-        }
-
-        public virtual async Task JobWasExecuted(
-            IJobExecutionContext inContext, 
-            JobExecutionException inException,
-            CancellationToken canncellationToken)
-        {
-            log.Info("Job1Listener says: Job was executed.");
-
-            // Simple job #2
-            IJobDetail job2 = JobBuilder.Create<SimpleJob2>()
-                .WithIdentity("job2")
-                .Build();
-
-            ITrigger trigger = TriggerBuilder.Create()
-                .WithIdentity("job2Trigger")
-                .StartNow()
-                .Build();
-
-            try
-            {
-                // schedule the job to run!
-                await inContext.Scheduler.ScheduleJob(job2, trigger, canncellationToken);
-            }
-            catch (SchedulerException e)
-            {
-                log.Warn("Unable to schedule job2!");
-                Console.Error.WriteLine(e.StackTrace);
-            }
+            await Console.Error.WriteLineAsync("Unable to schedule job2!");
+            await Console.Error.WriteLineAsync(e.StackTrace);
         }
     }
 }

@@ -1,230 +1,254 @@
 #region License
-/* 
+/*
  * All content copyright Marko Lahma, unless otherwise indicated. All rights reserved.
- * 
- * Licensed under the Apache License, Version 2.0 (the "License"); you may not 
- * use this file except in compliance with the License. You may obtain a copy 
- * of the License at 
- * 
- *   http://www.apache.org/licenses/LICENSE-2.0 
- *   
- * Unless required by applicable law or agreed to in writing, software 
- * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT 
- * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the 
- * License for the specific language governing permissions and limitations 
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ * use this file except in compliance with the License. You may obtain a copy
+ * of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ * License for the specific language governing permissions and limitations
  * under the License.
- * 
+ *
  */
 #endregion
 
-using System.Collections.Generic;
-
-using NUnit.Framework;
-
 using Quartz.Simpl;
+using Quartz.Spi;
 
-namespace Quartz.Tests.Unit.Simpl
+namespace Quartz.Tests.Unit.Simpl;
+
+/// <summary>
+///  Unit test for PropertySettingJobFactory.
+/// </summary>
+/// <author>Marko Lahma (.NET)</author>
+public class PropertySettingJobFactoryTest
 {
-	/// <summary>
-	///  Unit test for PropertySettingJobFactory.
-	/// </summary>
-    /// <author>Marko Lahma (.NET)</author>
-    [TestFixture]
-	public class PropertySettingJobFactoryTest
-	{
-		private PropertySettingJobFactory factory;
+    private PropertySettingJobFactory factory;
 
-		[SetUp]
-		public void SetUp()
-		{
-			factory = new PropertySettingJobFactory
-			              {
-			                  ThrowIfPropertyNotFound = true
-			              };
-		}
+    [SetUp]
+    public void SetUp()
+    {
+        factory = new PropertySettingJobFactory
+        {
+            ThrowIfPropertyNotFound = true
+        };
+    }
 
-		[Test]
-		public void TestSetObjectPropsPrimitives()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("intValue", 1);
-			jobDataMap.Put("longValue", 2L);
-			jobDataMap.Put("floatValue", 3.0f);
-			jobDataMap.Put("doubleValue", 4.0);
-			jobDataMap.Put("booleanValue", true);
-			jobDataMap.Put("shortValue", 5);
-			jobDataMap.Put("charValue", 'a');
-			jobDataMap.Put("byteValue", 6);
-			jobDataMap.Put("stringValue", "S1");
-            Dictionary<string, string> map = new Dictionary<string, string>();
-			map.Add("A", "B");
-			jobDataMap.Put("mapValue", map);
+    [Test]
+    [TestCase(null)]
+    [TestCase(typeof(NewtonsoftJsonObjectSerializer))]
+    [TestCase(typeof(SystemTextJsonObjectSerializer))]
+    public void TestSetObjectPropsPrimitives(Type serializerType)
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["intValue"] = 1;
+        jobDataMap["longValue"] = 2L;
+        jobDataMap["floatValue"] = 3.0f;
+        jobDataMap["doubleValue"] = 4.0;
+        jobDataMap["booleanValue"] = true;
+        jobDataMap["shortValue"] = 5;
+        jobDataMap["charValue"] = 'a';
+        jobDataMap["byteValue"] = 6;
+        jobDataMap["stringValue"] = "S1";
+        jobDataMap["enumValue1"] = DayOfWeek.Monday;
+        jobDataMap["enumValue2"] = 1;
+        jobDataMap["enumValue3"] = "Monday";
 
-			TestObject myObject = new TestObject();
-			factory.SetObjectProperties(myObject, jobDataMap);
+        var map = new Dictionary<string, string>();
+        map.Add("A", "B");
+        jobDataMap["mapValue"] = map;
 
-			Assert.AreEqual(1, myObject.IntValue);
-			Assert.AreEqual(2, myObject.LongValue);
-			Assert.AreEqual(3.0f, myObject.FloatValue);
-			Assert.AreEqual(4.0, myObject.DoubleValue);
-			Assert.IsTrue(myObject.BooleanValue);
-			Assert.AreEqual(5, myObject.ShortValue);
-			Assert.AreEqual('a', myObject.CharValue);
-			Assert.AreEqual((byte) 6, myObject.ByteValue);
-			Assert.AreEqual("S1", myObject.StringValue);
-			Assert.IsTrue(myObject.MapValue.ContainsKey("A"));
-		}
+        if (serializerType is not null)
+        {
+            var serializer = (IObjectSerializer) Activator.CreateInstance(serializerType);
+            serializer.Initialize();
+            var serialized = serializer.Serialize(jobDataMap);
+            jobDataMap = serializer.DeSerialize<JobDataMap>(serialized);
+        }
 
-		[Test]
-		public void TestSetObjectPropsUnknownProperty()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("bogusValue", 1);
-			try
-			{
-				factory.SetObjectProperties(new TestObject(), jobDataMap);
-				Assert.Fail();
-			}
-			catch (SchedulerException)
-			{
-			}
-		}
+        TestObject myObject = new TestObject();
+        factory.SetObjectProperties(myObject, jobDataMap);
 
-		[Test]
-		public void TestSetObjectPropsNullPrimitive()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("intValue", null);
-			try
-			{
-				factory.SetObjectProperties(new TestObject(), jobDataMap);
-				Assert.Fail();
-			}
-			catch (SchedulerException)
-			{
-			}
-		}
+        Assert.Multiple(() =>
+        {
+            Assert.That(myObject.IntValue, Is.EqualTo(1));
+            Assert.That(myObject.LongValue, Is.EqualTo(2));
+            Assert.That(myObject.FloatValue, Is.EqualTo(3.0f));
+            Assert.That(myObject.DoubleValue, Is.EqualTo(4.0));
+            Assert.That(myObject.BooleanValue, Is.True);
+            Assert.That(myObject.ShortValue, Is.EqualTo(5));
+            Assert.That(myObject.CharValue, Is.EqualTo('a'));
+            Assert.That(myObject.ByteValue, Is.EqualTo((byte) 6));
+            Assert.That(myObject.StringValue, Is.EqualTo("S1"));
+            Assert.That(myObject.EnumValue1, Is.EqualTo(DayOfWeek.Monday));
+            Assert.That(myObject.EnumValue2, Is.EqualTo(DayOfWeek.Monday));
+            Assert.That(myObject.EnumValue3, Is.EqualTo(DayOfWeek.Monday));
+            Assert.That(myObject.MapValue.ContainsKey("A"), Is.True);
+        });
+    }
 
-		[Test]
-		public void TestSetObjectPropsNullNonPrimitive()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("mapValue", null);
-			TestObject testObject = new TestObject();
-            Dictionary<string, string> map = new Dictionary<string, string>();
-			map.Add("A", "B");
-			testObject.MapValue = map;
-			factory.SetObjectProperties(testObject, jobDataMap);
-			Assert.IsNull(testObject.MapValue);
-		}
+    [Test]
+    public void TestSetObjectPropsUnknownProperty()
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["bogusValue"] = 1;
+        try
+        {
+            factory.SetObjectProperties(new TestObject(), jobDataMap);
+            Assert.Fail();
+        }
+        catch (SchedulerException)
+        {
+        }
+    }
 
-		[Test]
-		public void TestSetObjectPropsWrongPrimitiveType()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("intValue", "myvalue");
-			try
-			{
-				factory.SetObjectProperties(new TestObject(), jobDataMap);
-				Assert.Fail();
-			}
-			catch (SchedulerException)
-			{
-			}
-		}
+    [Test]
+    public void TestSetObjectPropsNullPrimitive()
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["intValue"] = null;
+        try
+        {
+            factory.SetObjectProperties(new TestObject(), jobDataMap);
+            Assert.Fail();
+        }
+        catch (SchedulerException)
+        {
+        }
+    }
 
-		[Test]
-		public void TestSetObjectPropsWrongNonPrimitiveType()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("mapValue", 7.2f);
-			try
-			{
-				factory.SetObjectProperties(new TestObject(), jobDataMap);
-				Assert.Fail();
-			}
-			catch (SchedulerException)
-			{
-			}
-		}
+    [Test]
+    public void TestSetObjectPropsNullNonPrimitive()
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["mapValue"] = null;
+        TestObject testObject = new TestObject();
+        Dictionary<string, string> map = new Dictionary<string, string>();
+        map.Add("A", "B");
+        testObject.MapValue = map;
+        factory.SetObjectProperties(testObject, jobDataMap);
+        Assert.That(testObject.MapValue, Is.Null);
+    }
 
-		[Test]
-		public void TestSetObjectPropsCharStringTooShort()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("charValue", "");
-			try
-			{
-				factory.SetObjectProperties(new TestObject(), jobDataMap);
-				Assert.Fail();
-			}
-			catch (SchedulerException)
-			{
-			}
-		}
+    [Test]
+    public void TestSetObjectPropsWrongPrimitiveType()
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["intValue"] = "myvalue";
+        try
+        {
+            factory.SetObjectProperties(new TestObject(), jobDataMap);
+            Assert.Fail();
+        }
+        catch (SchedulerException)
+        {
+        }
+    }
 
-		[Test]
-		public void TestSetObjectPropsCharStringTooLong()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("charValue", "abba");
-			try
-			{
-				factory.SetObjectProperties(new TestObject(), jobDataMap);
-				Assert.Fail();
-			}
-			catch (SchedulerException)
-			{
-			}
-		}
+    [Test]
+    public void TestSetObjectPropsWrongNonPrimitiveType()
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["mapValue"] = 7.2f;
+        try
+        {
+            factory.SetObjectProperties(new TestObject(), jobDataMap);
+            Assert.Fail();
+        }
+        catch (SchedulerException)
+        {
+        }
+    }
 
-		[Test]
-		public void TestSetObjectPropsFromStrings()
-		{
-			JobDataMap jobDataMap = new JobDataMap();
-			jobDataMap.Put("intValue", "1");
-			jobDataMap.Put("longValue", "2");
-			jobDataMap.Put("floatValue", "3.0");
-			jobDataMap.Put("doubleValue", "4.0");
-			jobDataMap.Put("booleanValue", "true");
-			jobDataMap.Put("shortValue", "5");
-			jobDataMap.Put("charValue", "a");
-			jobDataMap.Put("byteValue", "6");
+    [Test]
+    public void TestSetObjectPropsCharStringTooShort()
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["charValue"] = "";
+        try
+        {
+            factory.SetObjectProperties(new TestObject(), jobDataMap);
+            Assert.Fail();
+        }
+        catch (SchedulerException)
+        {
+        }
+    }
 
-			TestObject myObject = new TestObject();
-			factory.SetObjectProperties(myObject, jobDataMap);
+    [Test]
+    public void TestSetObjectPropsCharStringTooLong()
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["charValue"] = "abba";
+        try
+        {
+            factory.SetObjectProperties(new TestObject(), jobDataMap);
+            Assert.Fail();
+        }
+        catch (SchedulerException)
+        {
+        }
+    }
 
-			Assert.AreEqual(1, myObject.IntValue);
-			Assert.AreEqual(2L, myObject.LongValue);
-			Assert.AreEqual(3.0f, myObject.FloatValue);
-			Assert.AreEqual(4.0, myObject.DoubleValue);
-			Assert.AreEqual(true, myObject.BooleanValue);
-			Assert.AreEqual(5, myObject.ShortValue);
-			Assert.AreEqual('a', myObject.CharValue);
-			Assert.AreEqual((byte) 6, myObject.ByteValue);
-		}
+    [Test]
+    public void TestSetObjectPropsFromStrings()
+    {
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap["intValue"] = "1";
+        jobDataMap["longValue"] = "2";
+        jobDataMap["floatValue"] = "3.0";
+        jobDataMap["doubleValue"] = "4.0";
+        jobDataMap["booleanValue"] = "true";
+        jobDataMap["shortValue"] = "5";
+        jobDataMap["charValue"] = "a";
+        jobDataMap["byteValue"] = "6";
 
-		internal class TestObject
-		{
-		    public bool BooleanValue { get; set; }
+        TestObject myObject = new TestObject();
+        factory.SetObjectProperties(myObject, jobDataMap);
 
-		    public double DoubleValue { set; get; }
+        Assert.Multiple(() =>
+        {
+            Assert.That(myObject.IntValue, Is.EqualTo(1));
+            Assert.That(myObject.LongValue, Is.EqualTo(2L));
+            Assert.That(myObject.FloatValue, Is.EqualTo(3.0f));
+            Assert.That(myObject.DoubleValue, Is.EqualTo(4.0));
+            Assert.That(myObject.BooleanValue, Is.EqualTo(true));
+            Assert.That(myObject.ShortValue, Is.EqualTo(5));
+            Assert.That(myObject.CharValue, Is.EqualTo('a'));
+            Assert.That(myObject.ByteValue, Is.EqualTo((byte) 6));
+        });
+    }
 
-		    public float FloatValue { set; get; }
+    internal sealed class TestObject
+    {
+        public bool BooleanValue { get; set; }
 
-		    public int IntValue { set; get; }
+        public double DoubleValue { set; get; }
 
-		    public long LongValue { set; get; }
+        public float FloatValue { set; get; }
 
-		    public Dictionary<string, string> MapValue { set; get; }
+        public int IntValue { set; get; }
 
-		    public string StringValue { set; get; }
+        public long LongValue { set; get; }
 
-		    public byte ByteValue { set; get; }
+        public Dictionary<string, string> MapValue { set; get; }
 
-		    public char CharValue { set; get; }
+        public string StringValue { set; get; }
 
-		    public short ShortValue { set; get; }
-		}
-	}
+        public byte ByteValue { set; get; }
+
+        public char CharValue { set; get; }
+
+        public short ShortValue { set; get; }
+
+        public DayOfWeek EnumValue1 { get; set; }
+
+        public DayOfWeek EnumValue2 { get; set; }
+        public DayOfWeek EnumValue3 { get; set; }
+    }
 }

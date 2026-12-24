@@ -1,80 +1,81 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.Specialized;
+﻿using System.Collections.Specialized;
 
 using Quartz.Util;
 
-namespace Quartz.Impl.AdoJobStore.Common
+namespace Quartz.Impl.AdoJobStore.Common;
+
+/// <summary>
+/// The DbMetadata factory based on application configuration
+/// </summary>
+internal sealed class ConfigurationBasedDbMetadataFactory : DbMetadataFactory
 {
+    private readonly string propertyGroupName;
+    private readonly NameValueCollection properties;
+
     /// <summary>
-    /// The DbMetadata factory based on application configuration
+    /// Initializes a new instance of the <see cref="ConfigurationBasedDbMetadataFactory" /> class.
     /// </summary>
-    public class ConfigurationBasedDbMetadataFactory : DbMetadataFactory
+    /// <param name="properties">Name of the configuration section.</param>
+    /// <param name="propertyGroupName">The provider name prefix.</param>
+    public ConfigurationBasedDbMetadataFactory(NameValueCollection properties, string propertyGroupName)
     {
-        private readonly string sectionName;
-        private readonly string providerNamePrefix;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="EmbeddedAssemblyResourceDbMetadataFactory" /> class.
-        /// </summary>
-        /// <param name="sectionName">Name of the configuration section.</param>
-        /// <param name="providerNamePrefix">The provider name prefix.</param>
-        /// <exception cref="System.ArgumentNullException">The providerNamePrefix cannot be null or empty.</exception>
-        public ConfigurationBasedDbMetadataFactory(string sectionName, string providerNamePrefix)
+        if (string.IsNullOrEmpty(propertyGroupName))
         {
-            if (string.IsNullOrEmpty(providerNamePrefix))
-            {
-                throw new ArgumentNullException(nameof(providerNamePrefix));
-            }
-
-            this.sectionName = sectionName;
-            this.providerNamePrefix = providerNamePrefix;
+            Throw.ArgumentNullException(nameof(propertyGroupName));
         }
 
-        /// <summary>
-        /// Gets the properties parser.
-        /// </summary>
-        /// <returns>The properties parser</returns>
-        protected virtual PropertiesParser GetPropertiesParser()
+        if (properties is null)
         {
-            var settings = Util.Configuration.GetSection(sectionName) ?? new NameValueCollection();
-            var result = new PropertiesParser(settings);
-            return result;
+            Throw.ArgumentNullException(nameof(properties));
         }
 
-        /// <summary>
-        /// Gets the supported provider names.
-        /// </summary>
-        /// <returns>The enumeration of the supported provider names</returns>
-        public override IReadOnlyCollection<string> GetProviderNames()
+        this.properties = properties;
+        this.propertyGroupName = propertyGroupName;
+    }
+
+    /// <summary>
+    /// Gets the properties parser.
+    /// </summary>
+    /// <returns>The properties parser</returns>
+    private PropertiesParser GetPropertiesParser()
+    {
+        var result = new PropertiesParser(properties);
+        return result;
+    }
+
+    /// <summary>
+    /// Gets the supported provider names.
+    /// </summary>
+    /// <returns>The enumeration of the supported provider names</returns>
+    public override IReadOnlyCollection<string> GetProviderNames()
+    {
+        PropertiesParser pp = GetPropertiesParser();
+        var result = pp.GetPropertyGroups(propertyGroupName);
+        return result;
+    }
+
+    /// <summary>
+    /// Gets the database metadata associated to the specified provider name.
+    /// </summary>
+    /// <param name="providerName">Name of the provider.</param>
+    /// <returns>The metadata instance for the specified name</returns>
+    public override DbMetadata GetDbMetadata(string providerName)
+    {
+        try
         {
             PropertiesParser pp = GetPropertiesParser();
-            var result = pp.GetPropertyGroups(providerNamePrefix);
-            return result;
+            NameValueCollection props = pp.GetPropertyGroup(propertyGroupName + "." + providerName, true);
+            DbMetadata metadata = new DbMetadata();
+
+            ObjectUtils.SetObjectProperties(metadata, props);
+            metadata.Init();
+
+            return metadata;
         }
-
-        /// <summary>
-        /// Gets the database metadata associated to the specified provider name.
-        /// </summary>
-        /// <param name="providerName">Name of the provider.</param>
-        /// <returns>The metadata instance for the specified name</returns>
-        public override DbMetadata GetDbMetadata(string providerName)
+        catch (Exception ex)
         {
-            try
-            {
-                PropertiesParser pp = GetPropertiesParser();
-                NameValueCollection props = pp.GetPropertyGroup(providerNamePrefix + "." + providerName, true);
-                DbMetadata metadata = new DbMetadata();
-
-                ObjectUtils.SetObjectProperties(metadata, props);
-                metadata.Init();
-
-                return metadata;
-            }
-            catch (Exception ex)
-            {
-                throw new ArgumentException("Error while reading metadata information for provider '" + providerName + "'", nameof(providerName), ex);
-            }
+            Throw.ArgumentException("Error while reading metadata information for provider '" + providerName + "'", nameof(providerName), ex);
+            return default!;
         }
     }
 }

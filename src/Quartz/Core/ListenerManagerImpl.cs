@@ -1,319 +1,583 @@
-using System;
-using System.Collections.Generic;
-using System.Collections.Specialized;
-using System.Linq;
+using Quartz.Collections;
 
-using Quartz.Impl.Matchers;
-using Quartz.Util;
+namespace Quartz.Core;
 
-namespace Quartz.Core
+/// <summary>
+/// Default concrete implementation of <see cref="IListenerManager" />.
+/// </summary>
+internal sealed class ListenerManagerImpl : IListenerManager
 {
-    /// <summary>
-    /// Default concrete implementation of <see cref="IListenerManager" />.
-    /// </summary>
-    public class ListenerManagerImpl : IListenerManager
+    private readonly Lock globalJobListenerLock = new();
+    private OrderedDictionary<string, IJobListener>? globalJobListeners;
+    private Dictionary<string, List<IMatcher<JobKey>>>? globalJobListenersMatchers;
+
+    private readonly Lock globalTriggerListenerLock = new();
+    private OrderedDictionary<string, ITriggerListener>? globalTriggerListeners;
+    private Dictionary<string, List<IMatcher<TriggerKey>>>? globalTriggerListenersMatchers;
+
+    private readonly List<ISchedulerListener> schedulerListeners = new(10);
+
+    public void AddJobListener(IJobListener jobListener, params IMatcher<JobKey>[] matchers)
     {
-        private readonly OrderedDictionary globalJobListeners = new OrderedDictionary(10);
+        IReadOnlyCollection<IMatcher<JobKey>> matchersCollection = matchers;
 
-        private readonly OrderedDictionary globalTriggerListeners = new OrderedDictionary(10);
+        AddJobListener(jobListener, matchersCollection);
+    }
 
-        private readonly Dictionary<string, List<IMatcher<JobKey>>> globalJobListenersMatchers = new Dictionary<string, List<IMatcher<JobKey>>>(10);
-
-        private readonly Dictionary<string, List<IMatcher<TriggerKey>>> globalTriggerListenersMatchers = new Dictionary<string, List<IMatcher<TriggerKey>>>(10);
-
-        private readonly List<ISchedulerListener> schedulerListeners = new List<ISchedulerListener>(10);
-
-        public void AddJobListener(IJobListener jobListener, params IMatcher<JobKey>[] matchers)
+    public void AddJobListener(IJobListener jobListener, IReadOnlyCollection<IMatcher<JobKey>> matchers)
+    {
+        if (jobListener is null)
         {
-            AddJobListener(jobListener, new List<IMatcher<JobKey>>(matchers));
+            Throw.ArgumentNullException(nameof(jobListener));
         }
 
-        public void AddJobListener(IJobListener jobListener, IReadOnlyCollection<IMatcher<JobKey>> matchers)
+        if (string.IsNullOrEmpty(jobListener.Name))
         {
-            if (string.IsNullOrEmpty(jobListener.Name))
-            {
-                throw new ArgumentException(
-                    "JobListener name cannot be empty.");
-            }
-
-            lock (globalJobListeners)
-            {
-                globalJobListeners[jobListener.Name] = jobListener;
-
-                List<IMatcher<JobKey>> matchersL = new List<IMatcher<JobKey>>();
-                if (matchers != null && matchers.Count > 0)
-                {
-                    matchersL.AddRange(matchers);
-                }
-                else
-                {
-                    matchersL.Add(EverythingMatcher<JobKey>.AllJobs());
-                }
-
-                globalJobListenersMatchers[jobListener.Name] = matchersL;
-            }
+            Throw.ArgumentException($"{nameof(jobListener.Name)} cannot be null or empty.", nameof(jobListener));
         }
 
-        public bool AddJobListenerMatcher(string listenerName, IMatcher<JobKey> matcher)
+        lock (globalJobListenerLock)
         {
-            if (matcher == null)
+            // Add or replace the job listener
+            globalJobListeners ??= new OrderedDictionary<string, IJobListener>();
+            globalJobListeners[jobListener.Name] = jobListener;
+
+            if (matchers is not null && matchers.Count > 0)
             {
-                throw new ArgumentException("Non-null value not acceptable.");
+                // Add or replace the matchers for the job listener
+                globalJobListenersMatchers ??= new Dictionary<string, List<IMatcher<JobKey>>>();
+                globalJobListenersMatchers[jobListener.Name] = new List<IMatcher<JobKey>>(matchers);
             }
-
-            lock (globalJobListeners)
+            else
             {
-                List<IMatcher<JobKey>> matchers = globalJobListenersMatchers.TryGetAndReturn(listenerName);
-                if (matchers == null)
-                {
-                    return false;
-                }
-                matchers.Add(matcher);
-                return true;
-            }
-        }
-
-        public bool RemoveJobListenerMatcher(string listenerName, IMatcher<JobKey> matcher)
-        {
-            if (matcher == null)
-            {
-                throw new ArgumentException("Non-null value not acceptable.");
-            }
-
-            lock (globalJobListeners)
-            {
-                List<IMatcher<JobKey>> matchers = globalJobListenersMatchers.TryGetAndReturn(listenerName);
-                if (matchers == null)
-                {
-                    return false;
-                }
-                return matchers.Remove(matcher);
-            }
-        }
-
-        public IReadOnlyCollection<IMatcher<JobKey>> GetJobListenerMatchers(string listenerName)
-        {
-            lock (globalJobListeners)
-            {
-                List<IMatcher<JobKey>> matchers = globalJobListenersMatchers.TryGetAndReturn(listenerName);
-                return matchers?.AsReadOnly();
-            }
-        }
-
-        public bool SetJobListenerMatchers(string listenerName, IReadOnlyCollection<IMatcher<JobKey>> matchers)
-        {
-            if (matchers == null)
-            {
-                throw new ArgumentException("Non-null value not acceptable.");
-            }
-
-            lock (globalJobListeners)
-            {
-                List<IMatcher<JobKey>> oldMatchers = globalJobListenersMatchers.TryGetAndReturn(listenerName);
-                if (oldMatchers == null)
-                {
-                    return false;
-                }
-                globalJobListenersMatchers[listenerName] = new List<IMatcher<JobKey>>(matchers);
-                return true;
-            }
-        }
-
-        public bool RemoveJobListener(string name)
-        {
-            lock (globalJobListeners)
-            {
-                if (globalJobListeners.Contains(name))
-                {
-                    globalJobListeners.Remove(name);
-                    return true;
-                }
-                return false;
-            }
-        }
-
-        public IReadOnlyCollection<IJobListener> GetJobListeners()
-        {
-            lock (globalJobListeners)
-            {
-                return new List<IJobListener>(globalJobListeners.Values.Cast<IJobListener>()).AsReadOnly();
-            }
-        }
-
-        public IJobListener GetJobListener(string name)
-        {
-            lock (globalJobListeners)
-            {
-                return (IJobListener) globalJobListeners[name];
-            }
-        }
-
-        public void AddTriggerListener(ITriggerListener triggerListener, params IMatcher<TriggerKey>[] matchers)
-        {
-            AddTriggerListener(triggerListener, new List<IMatcher<TriggerKey>>(matchers));
-        }
-
-        public void AddTriggerListener(ITriggerListener triggerListener, IReadOnlyCollection<IMatcher<TriggerKey>> matchers)
-        {
-            if (string.IsNullOrEmpty(triggerListener.Name))
-            {
-                throw new ArgumentException("TriggerListener name cannot be empty.");
-            }
-
-            lock (globalTriggerListeners)
-            {
-                globalTriggerListeners[triggerListener.Name] = triggerListener;
-
-                List<IMatcher<TriggerKey>> matchersL = new List<IMatcher<TriggerKey>>();
-                if (matchers != null && matchers.Count > 0)
-                {
-                    matchersL.AddRange(matchers);
-                }
-                else
-                {
-                    matchersL.Add(EverythingMatcher<TriggerKey>.AllTriggers());
-                }
-
-                globalTriggerListenersMatchers[triggerListener.Name] = matchersL;
-            }
-        }
-
-        public void AddTriggerListener(ITriggerListener triggerListener, IMatcher<TriggerKey> matcher)
-        {
-            if (matcher == null)
-            {
-                throw new ArgumentException("Non-null value not acceptable for matcher.");
-            }
-
-            if (string.IsNullOrEmpty(triggerListener.Name))
-            {
-                throw new ArgumentException("TriggerListener name cannot be empty.");
-            }
-
-            lock (globalTriggerListeners)
-            {
-                globalTriggerListeners[triggerListener.Name] = triggerListener;
-                var matchers = new List<IMatcher<TriggerKey>> {matcher};
-                globalTriggerListenersMatchers[triggerListener.Name] = matchers;
-            }
-        }
-
-        public bool AddTriggerListenerMatcher(string listenerName, IMatcher<TriggerKey> matcher)
-        {
-            if (matcher == null)
-            {
-                throw new ArgumentException("Non-null value not acceptable.");
-            }
-
-            lock (globalTriggerListeners)
-            {
-                List<IMatcher<TriggerKey>> matchers = globalTriggerListenersMatchers.TryGetAndReturn(listenerName);
-                if (matchers == null)
-                {
-                    return false;
-                }
-                matchers.Add(matcher);
-                return true;
-            }
-        }
-
-        public bool RemoveTriggerListenerMatcher(string listenerName, IMatcher<TriggerKey> matcher)
-        {
-            if (matcher == null)
-            {
-                throw new ArgumentException("Non-null value not acceptable.");
-            }
-
-            lock (globalTriggerListeners)
-            {
-                List<IMatcher<TriggerKey>> matchers = globalTriggerListenersMatchers.TryGetAndReturn(listenerName);
-                if (matchers == null)
-                {
-                    return false;
-                }
-                return matchers.Remove(matcher);
-            }
-        }
-
-        public IReadOnlyCollection<IMatcher<TriggerKey>> GetTriggerListenerMatchers(string listenerName)
-        {
-            lock (globalTriggerListeners)
-            {
-                List<IMatcher<TriggerKey>> matchers = globalTriggerListenersMatchers.TryGetAndReturn(listenerName);
-                return matchers;
-            }
-        }
-
-        public bool SetTriggerListenerMatchers(string listenerName, IReadOnlyCollection<IMatcher<TriggerKey>> matchers)
-        {
-            if (matchers == null)
-            {
-                throw new ArgumentException("Non-null value not acceptable.");
-            }
-
-            lock (globalTriggerListeners)
-            {
-                List<IMatcher<TriggerKey>> oldMatchers = globalTriggerListenersMatchers.TryGetAndReturn(listenerName);
-                if (oldMatchers == null)
-                {
-                    return false;
-                }
-                globalTriggerListenersMatchers[listenerName] = new List<IMatcher<TriggerKey>>(matchers);
-                return true;
-            }
-        }
-
-        public bool RemoveTriggerListener(string name)
-        {
-            lock (globalTriggerListeners)
-            {
-                if (globalTriggerListeners.Contains(name))
-                {
-                    globalTriggerListeners.Remove(name);
-                    return true;
-                }
-                return false;
-            }
-        }
-
-        public IReadOnlyCollection<ITriggerListener> GetTriggerListeners()
-        {
-            lock (globalTriggerListeners)
-            {
-                return new List<ITriggerListener>(globalTriggerListeners.Values.Cast<ITriggerListener>()).AsReadOnly();
-            }
-        }
-
-        public ITriggerListener GetTriggerListener(string name)
-        {
-            lock (globalTriggerListeners)
-            {
-                return (ITriggerListener) globalTriggerListeners[name];
-            }
-        }
-
-        public void AddSchedulerListener(ISchedulerListener schedulerListener)
-        {
-            lock (schedulerListeners)
-            {
-                schedulerListeners.Add(schedulerListener);
-            }
-        }
-
-        public bool RemoveSchedulerListener(ISchedulerListener schedulerListener)
-        {
-            lock (schedulerListeners)
-            {
-                return schedulerListeners.Remove(schedulerListener);
-            }
-        }
-
-        public IReadOnlyCollection<ISchedulerListener> GetSchedulerListeners()
-        {
-            lock (schedulerListeners)
-            {
-                return schedulerListeners.AsReadOnly();
+                // Remove any registered matchers for the job listener
+                RemoveJobListenerMatchers(jobListener.Name);
             }
         }
     }
+
+    public bool AddJobListenerMatcher(string listenerName, IMatcher<JobKey> matcher)
+    {
+        if (listenerName is null)
+        {
+            Throw.ArgumentNullException(nameof(listenerName));
+        }
+
+        if (matcher is null)
+        {
+            Throw.ArgumentNullException(nameof(matcher));
+        }
+
+        lock (globalJobListenerLock)
+        {
+            if (globalJobListenersMatchers is null || !globalJobListenersMatchers.TryGetValue(listenerName, out var matchers))
+            {
+                // Return false if no job listener is registered with the specified name
+                if (globalJobListeners is null || !globalJobListeners.ContainsKey(listenerName))
+                {
+                    return false;
+                }
+
+                // We may be adding the first matcher for any job listener, so make sure globalJobListenersMatchers
+                // is initialized
+                globalJobListenersMatchers ??= new Dictionary<string, List<IMatcher<JobKey>>>();
+
+                // We're adding the first matcher for the specified job listener
+                matchers = [];
+                globalJobListenersMatchers.Add(listenerName, matchers);
+            }
+
+            matchers.Add(matcher);
+            return true;
+        }
+    }
+
+    public bool RemoveJobListenerMatcher(string listenerName, IMatcher<JobKey> matcher)
+    {
+        if (listenerName is null)
+        {
+            Throw.ArgumentNullException(nameof(listenerName));
+        }
+
+        if (matcher is null)
+        {
+            Throw.ArgumentNullException(nameof(matcher));
+        }
+
+        if (globalJobListenersMatchers is null)
+        {
+            return false;
+        }
+
+        lock (globalJobListenerLock)
+        {
+            if (globalJobListenersMatchers is null || !globalJobListenersMatchers.TryGetValue(listenerName, out var matchers))
+            {
+                return false;
+            }
+
+            var removed = matchers.Remove(matcher);
+
+            if (removed && matchers.Count == 0)
+            {
+                RemoveJobListenerMatchers(listenerName);
+            }
+
+            return removed;
+        }
+    }
+
+    public IReadOnlyCollection<IMatcher<JobKey>>? GetJobListenerMatchers(string listenerName)
+    {
+        if (listenerName is null)
+        {
+            Throw.ArgumentNullException(nameof(listenerName));
+        }
+
+        if (globalJobListenersMatchers is null)
+        {
+            return null;
+        }
+
+        lock (globalJobListenerLock)
+        {
+            if (globalJobListenersMatchers is null || !globalJobListenersMatchers.TryGetValue(listenerName, out var matchers))
+            {
+                return null;
+            }
+
+            return matchers.AsReadOnly();
+        }
+    }
+
+    public bool SetJobListenerMatchers(string listenerName, IReadOnlyCollection<IMatcher<JobKey>> matchers)
+    {
+        if (listenerName is null)
+        {
+            Throw.ArgumentNullException(nameof(listenerName));
+        }
+
+        if (matchers is null)
+        {
+            Throw.ArgumentNullException(nameof(matchers));
+        }
+
+        lock (globalJobListenerLock)
+        {
+            if (globalJobListeners is null || !globalJobListeners.ContainsKey(listenerName))
+            {
+                return false;
+            }
+
+            if (matchers.Count == 0)
+            {
+                RemoveJobListenerMatchers(listenerName);
+            }
+            else
+            {
+                // Add or replace the matchers for the job listener
+                globalJobListenersMatchers ??= new Dictionary<string, List<IMatcher<JobKey>>>();
+                globalJobListenersMatchers[listenerName] = new List<IMatcher<JobKey>>(matchers);
+            }
+
+            return true;
+        }
+    }
+
+    public bool RemoveJobListener(string name)
+    {
+        if (name is null)
+        {
+            Throw.ArgumentNullException(nameof(name));
+        }
+
+        if (globalJobListeners is null)
+        {
+            return false;
+        }
+
+        lock (globalJobListenerLock)
+        {
+            if (globalJobListeners is null)
+            {
+                return false;
+            }
+
+            var removed = globalJobListeners.Remove(name);
+
+            // When we've removed a job listener, make sure to also remove associated matchers
+            if (removed)
+            {
+                RemoveJobListenerMatchers(name);
+
+                if (globalJobListeners.Count == 0)
+                {
+                    globalJobListeners = null;
+                }
+            }
+
+            return removed;
+        }
+    }
+
+    public IJobListener[] GetJobListeners()
+    {
+        if (globalJobListeners is null)
+        {
+            return [];
+        }
+
+        lock (globalJobListenerLock)
+        {
+            return globalJobListeners is not null ? globalJobListeners.Values.ToArray()
+                : [];
+        }
+    }
+
+    public IJobListener GetJobListener(string name)
+    {
+        if (name is null)
+        {
+            Throw.ArgumentNullException(nameof(name));
+        }
+
+        lock (globalJobListenerLock)
+        {
+            // Avoid initializing globalJobListeners when no job listeners have been added
+            if (globalJobListeners is null || !globalJobListeners.TryGetValue(name, out var jobListener))
+            {
+                Throw.KeyNotFoundException();
+                return default;
+            }
+
+            return jobListener;
+        }
+    }
+
+    public void AddTriggerListener(ITriggerListener triggerListener, params IMatcher<TriggerKey>[] matchers)
+    {
+        IReadOnlyCollection<IMatcher<TriggerKey>> matchersCollection = matchers;
+
+        AddTriggerListener(triggerListener, matchersCollection);
+    }
+
+    public void AddTriggerListener(ITriggerListener triggerListener, IReadOnlyCollection<IMatcher<TriggerKey>> matchers)
+    {
+        if (triggerListener is null)
+        {
+            Throw.ArgumentNullException(nameof(triggerListener));
+        }
+
+        if (string.IsNullOrEmpty(triggerListener.Name))
+        {
+            Throw.ArgumentException($"{nameof(triggerListener.Name)} cannot be empty.", nameof(triggerListener));
+        }
+
+        lock (globalTriggerListenerLock)
+        {
+            // Add or replace the trigger listener
+            globalTriggerListeners ??= new OrderedDictionary<string, ITriggerListener>();
+            globalTriggerListeners[triggerListener.Name] = triggerListener;
+
+            if (matchers is not null && matchers.Count > 0)
+            {
+                // Add or replace the matchers for the trigger listener
+                globalTriggerListenersMatchers ??= new Dictionary<string, List<IMatcher<TriggerKey>>>();
+                globalTriggerListenersMatchers[triggerListener.Name] = new List<IMatcher<TriggerKey>>(matchers);
+            }
+            else
+            {
+                // Remove any registered matchers for the trigger listener
+                RemoveTriggerListenerMatchers(triggerListener.Name);
+            }
+        }
+    }
+
+    public void AddTriggerListener(ITriggerListener triggerListener, IMatcher<TriggerKey> matcher)
+    {
+        if (triggerListener is null)
+        {
+            Throw.ArgumentNullException(nameof(triggerListener));
+        }
+
+        if (matcher is null)
+        {
+            Throw.ArgumentNullException(nameof(matcher));
+        }
+
+        if (string.IsNullOrEmpty(triggerListener.Name))
+        {
+            Throw.ArgumentException($"{nameof(triggerListener.Name)} cannot be null or empty.", nameof(triggerListener));
+        }
+
+        lock (globalTriggerListenerLock)
+        {
+            // Add or replace the trigger listener
+            globalTriggerListeners ??= new OrderedDictionary<string, ITriggerListener>();
+            globalTriggerListeners[triggerListener.Name] = triggerListener;
+
+            // Add or replace the matchers for the trigger listener
+            globalTriggerListenersMatchers ??= new Dictionary<string, List<IMatcher<TriggerKey>>>();
+            globalTriggerListenersMatchers[triggerListener.Name] = [matcher];
+        }
+    }
+
+    public bool AddTriggerListenerMatcher(string listenerName, IMatcher<TriggerKey> matcher)
+    {
+        if (listenerName is null)
+        {
+            Throw.ArgumentNullException(nameof(listenerName));
+        }
+
+        if (matcher is null)
+        {
+            Throw.ArgumentNullException(nameof(matcher));
+        }
+
+        lock (globalTriggerListenerLock)
+        {
+            if (globalTriggerListenersMatchers is null || !globalTriggerListenersMatchers.TryGetValue(listenerName, out var matchers))
+            {
+                // Return false if no trigger listener is registered with the specified name
+                if (globalTriggerListeners is null || !globalTriggerListeners.ContainsKey(listenerName))
+                {
+                    return false;
+                }
+
+                // We may be adding the first matcher for any job listener, so make sure globalJobListenersMatchers
+                // is initialized
+                globalTriggerListenersMatchers ??= new Dictionary<string, List<IMatcher<TriggerKey>>>();
+
+                // We're adding the first matcher for the specified job listener
+                matchers = [];
+                globalTriggerListenersMatchers.Add(listenerName, matchers);
+            }
+
+            matchers.Add(matcher);
+            return true;
+        }
+    }
+
+    public bool RemoveTriggerListenerMatcher(string listenerName, IMatcher<TriggerKey> matcher)
+    {
+        if (listenerName is null)
+        {
+            Throw.ArgumentNullException(nameof(listenerName));
+        }
+
+        if (matcher is null)
+        {
+            Throw.ArgumentNullException(nameof(matcher));
+        }
+
+        if (globalTriggerListenersMatchers is null)
+        {
+            return false;
+        }
+
+        lock (globalTriggerListenerLock)
+        {
+            if (globalTriggerListenersMatchers is null || !globalTriggerListenersMatchers.TryGetValue(listenerName, out var matchers))
+            {
+                return false;
+            }
+
+            var removed = matchers.Remove(matcher);
+
+            if (removed && matchers.Count == 0)
+            {
+                RemoveTriggerListenerMatchers(listenerName);
+            }
+
+            return removed;
+        }
+    }
+
+    public IReadOnlyCollection<IMatcher<TriggerKey>>? GetTriggerListenerMatchers(string listenerName)
+    {
+        if (listenerName is null)
+        {
+            Throw.ArgumentNullException(nameof(listenerName));
+        }
+
+        if (globalTriggerListenersMatchers is null)
+        {
+            return null;
+        }
+
+        lock (globalTriggerListenerLock)
+        {
+            if (globalTriggerListenersMatchers is null || !globalTriggerListenersMatchers.TryGetValue(listenerName, out var matchers))
+            {
+                return null;
+            }
+
+            return matchers.AsReadOnly();
+        }
+    }
+
+    public bool SetTriggerListenerMatchers(string listenerName, IReadOnlyCollection<IMatcher<TriggerKey>> matchers)
+    {
+        if (listenerName is null)
+        {
+            Throw.ArgumentNullException(nameof(listenerName));
+        }
+
+        if (matchers is null)
+        {
+            Throw.ArgumentNullException(nameof(matchers));
+        }
+
+        lock (globalTriggerListenerLock)
+        {
+            if (globalTriggerListeners is null || !globalTriggerListeners.ContainsKey(listenerName))
+            {
+                return false;
+            }
+
+            if (matchers.Count == 0)
+            {
+                RemoveTriggerListenerMatchers(listenerName);
+            }
+            else
+            {
+                // Add or replace the matchers for the job listener
+                globalTriggerListenersMatchers ??= new Dictionary<string, List<IMatcher<TriggerKey>>>();
+                globalTriggerListenersMatchers[listenerName] = new List<IMatcher<TriggerKey>>(matchers);
+            }
+
+            return true;
+        }
+    }
+
+    public bool RemoveTriggerListener(string name)
+    {
+        if (name is null)
+        {
+            Throw.ArgumentNullException(nameof(name));
+        }
+
+        if (globalTriggerListeners is null)
+        {
+            return false;
+        }
+
+        lock (globalTriggerListeners)
+        {
+            if (globalTriggerListeners is null)
+            {
+                return false;
+            }
+
+            var removed = globalTriggerListeners.Remove(name);
+
+            // When we've removed a job listener, make sure to also remove associated matchers
+            if (removed)
+            {
+                RemoveTriggerListenerMatchers(name);
+
+                if (globalTriggerListeners.Count == 0)
+                {
+                    globalTriggerListeners = null;
+                }
+            }
+
+            return removed;
+
+        }
+    }
+
+    public ITriggerListener[] GetTriggerListeners()
+    {
+        if (globalTriggerListeners is null)
+        {
+            return [];
+        }
+
+        lock (globalTriggerListenerLock)
+        {
+            return globalTriggerListeners is not null
+                ? [.. globalTriggerListeners.Values]
+                : [];
+        }
+    }
+
+    public ITriggerListener GetTriggerListener(string name)
+    {
+        if (name is null)
+        {
+            Throw.ArgumentNullException(nameof(name));
+        }
+
+        lock (globalTriggerListenerLock)
+        {
+            // Avoid initializing globalTriggerListeners when no trigger listeners have been added
+            if (globalTriggerListeners is null || !globalTriggerListeners.TryGetValue(name, out var triggerListener))
+            {
+                Throw.KeyNotFoundException();
+                return default;
+            }
+
+            return triggerListener;
+        }
+    }
+
+    public void AddSchedulerListener(ISchedulerListener schedulerListener)
+    {
+        lock (schedulerListeners)
+        {
+            schedulerListeners.Add(schedulerListener);
+        }
+    }
+
+    public bool RemoveSchedulerListener(ISchedulerListener schedulerListener)
+    {
+        lock (schedulerListeners)
+        {
+            return schedulerListeners.Remove(schedulerListener);
+        }
+    }
+
+    public IReadOnlyCollection<ISchedulerListener> GetSchedulerListeners()
+    {
+        lock (schedulerListeners)
+        {
+            return schedulerListeners.Count > 0
+                ? new List<ISchedulerListener>(schedulerListeners)
+                : EmptyReadOnlyCollection<ISchedulerListener>.Instance;
+        }
+    }
+
+    private void RemoveJobListenerMatchers(string listenerName)
+    {
+        if (globalJobListenersMatchers is null)
+        {
+            return;
+        }
+
+        // If we're removing the last matcher of the only job listener with matchers, then
+        // reset globalJobListenersMatchers to null to avoid having to lock in subsequent calls
+        // to GetJobListenerMatchers(string listenerName)
+        if (globalJobListenersMatchers.Remove(listenerName) && globalJobListenersMatchers.Count == 0)
+        {
+            globalJobListenersMatchers = null;
+        }
+    }
+
+    private void RemoveTriggerListenerMatchers(string listenerName)
+    {
+        if (globalTriggerListenersMatchers is null)
+        {
+            return;
+        }
+
+        // If we're removing the last matcher of the only trigger listener with matchers, then
+        // reset globalTriggerListenersMatchers to null to avoid having to lock in subsequent calls
+        // to GetTriggerListenerMatchers(string listenerName)
+        if (globalTriggerListenersMatchers.Remove(listenerName) && globalTriggerListenersMatchers.Count == 0)
+        {
+            globalTriggerListenersMatchers = null;
+        }
+    }
+
 }

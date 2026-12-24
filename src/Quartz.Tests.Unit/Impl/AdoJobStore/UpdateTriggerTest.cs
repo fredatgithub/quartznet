@@ -1,136 +1,234 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
-using System.Data.SqlClient;
-using System.Linq;
-using System.Threading.Tasks;
 
 using FakeItEasy;
 
-using NUnit.Framework;
+using Microsoft.Data.SqlClient;
 
 using Quartz.Impl.AdoJobStore;
 using Quartz.Impl.AdoJobStore.Common;
 using Quartz.Impl.Triggers;
 using Quartz.Simpl;
 
-namespace Quartz.Tests.Unit.Impl.AdoJobStore
+namespace Quartz.Tests.Unit.Impl.AdoJobStore;
+
+public class StubConnection : DbConnection
 {
-    public class StubConnection : DbConnection
+    protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel)
     {
-        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override void Close()
-        {
-            throw new NotImplementedException();
-        }
-
-        public override void ChangeDatabase(string databaseName)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override void Open()
-        {
-            throw new NotImplementedException();
-        }
-
-        public override string ConnectionString
-        {
-            get => throw new NotImplementedException();
-            set => throw new NotImplementedException();
-        }
-
-        public override string Database => throw new NotImplementedException();
-
-        public override ConnectionState State => throw new NotImplementedException();
-
-        public override string DataSource => throw new NotImplementedException();
-
-        public override string ServerVersion => throw new NotImplementedException();
-
-        protected override DbCommand CreateDbCommand()
-        {
-            throw new NotImplementedException();
-        }
+        throw new NotImplementedException();
     }
 
-    [TestFixture]
-    public class UpdateTriggerTest
+    public override void Close()
     {
-        [Test]
-        public async Task CronTrigger_AfterTriggerUpdate_Retains_Cron_Type()
+        throw new NotImplementedException();
+    }
+
+    public override void ChangeDatabase(string databaseName)
+    {
+        throw new NotImplementedException();
+    }
+
+    public override void Open()
+    {
+        throw new NotImplementedException();
+    }
+
+    public override string ConnectionString
+    {
+        get => throw new NotImplementedException();
+        set => throw new NotImplementedException();
+    }
+
+    public override string Database => throw new NotImplementedException();
+
+    public override ConnectionState State => throw new NotImplementedException();
+
+    public override string DataSource => throw new NotImplementedException();
+
+    public override string ServerVersion => throw new NotImplementedException();
+
+    protected override DbCommand CreateDbCommand()
+    {
+        throw new NotImplementedException();
+    }
+}
+
+public class UpdateTriggerTest
+{
+    [Test]
+    public async Task CronTrigger_AfterTriggerUpdate_Retains_Cron_Type()
+    {
+        //Arrange
+        var cronTriggerImpl = new CronTriggerImpl("Trigger", "Trigger.Group", "JobName", "JobGroup", "0 15 23 * * ?");
+        cronTriggerImpl.CalendarName = "calName";
+        cronTriggerImpl.MisfireInstruction = 1;
+        cronTriggerImpl.Description = "Description";
+        cronTriggerImpl.SetPreviousFireTimeUtc(new DateTimeOffset(new DateTime(2010, 1, 1)));
+        cronTriggerImpl.SetNextFireTimeUtc(new DateTimeOffset(new DateTime(2010, 2, 1)));
+        cronTriggerImpl.JobKey = new JobKey("JobKey", "JobKeyGroup");
+        cronTriggerImpl.Priority = 1;
+
+        // Support getting the existing trigger type.
+        var selectTypeReader = A.Fake<DbDataReader>();
+        A.CallTo(() => selectTypeReader.ReadAsync(CancellationToken.None))
+            .Returns(true);
+        A.CallTo(() => selectTypeReader[AdoConstants.ColumnTriggerType])
+            .Returns(AdoConstants.TriggerTypeCron);
+
+        var selectTypeCommand = A.Fake<DbCommand>();
+        A.CallTo(selectTypeCommand)
+            .Where(x => x.Method.Name == "ExecuteDbDataReaderAsync")
+            .WithReturnType<Task<DbDataReader>>()
+            .Returns(selectTypeReader);
+
+        var dbProvider = A.Fake<IDbProvider>();
+        var dbCommand = A.Fake<DbCommand>();
+        A.CallTo(() => dbProvider.CreateCommand()).ReturnsNextFromSequence(selectTypeCommand, dbCommand);
+
+        var dataParameterCollection = A.Fake<DbParameterCollection>();
+
+        Func<DbParameter> dataParam = () => new SqlParameter();
+        A.CallTo(dbProvider)
+            .Where(x => x.Method.Name == "CreateDbParameter")
+            .WithReturnType<DbParameter>()
+            .ReturnsLazily(dataParam);
+
+        A.CallTo(dbCommand)
+            .Where(x => x.Method.Name == "CreateDbParameter")
+            .WithReturnType<DbParameter>()
+            .ReturnsLazily(dataParam);
+
+        var dataParameterCollectionOutputs = new List<object>();
+
+        A.CallTo(() => dataParameterCollection.Add(A<object>._)).Invokes(x =>
         {
-            //Arrange
-            var cronTriggerImpl = new CronTriggerImpl("Trigger", "Trigger.Group", "JobName", "JobGroup", "0 15 23 * * ?");
-            cronTriggerImpl.CalendarName = "calName";
-            cronTriggerImpl.MisfireInstruction = 1;
-            cronTriggerImpl.Description = "Description";
-            cronTriggerImpl.SetPreviousFireTimeUtc(new DateTimeOffset(new DateTime(2010, 1, 1)));
-            cronTriggerImpl.SetNextFireTimeUtc(new DateTimeOffset(new DateTime(2010, 2, 1)));
-            cronTriggerImpl.JobKey = new JobKey("JobKey", "JobKeyGroup");
-            cronTriggerImpl.Priority = 1;
+            dataParameterCollectionOutputs.Add(x.Arguments.Single());
+        });
 
-            var dbProvider = A.Fake<IDbProvider>();
-            var dbCommand = A.Fake<DbCommand>();
-            var dataParameterCollection = A.Fake<DbParameterCollection>();
-            A.CallTo(() => dbProvider.CreateCommand()).Returns(dbCommand);
-            Func<DbParameter> dataParam = () => new SqlParameter();
-            A.CallTo(dbProvider)
-                .Where(x => x.Method.Name == "CreateDbParameter")
-                .WithReturnType<DbParameter>()
-                .ReturnsLazily(dataParam);
+        A.CallTo(dbCommand)
+            .Where(x => x.Method.Name == "get_DbParameterCollection")
+            .WithReturnType<DbParameterCollection>()
+            .Returns(dataParameterCollection);
 
-            A.CallTo(dbCommand)
-                .Where(x => x.Method.Name == "CreateDbParameter")
-                .WithReturnType<DbParameter>()
-                .ReturnsLazily(dataParam);
+        A.CallTo(() => dbProvider.Metadata).Returns(new DbMetadata());
 
-            var dataParameterCollectionOutputs = new List<object>();
+        DelegateInitializationArgs args = new DelegateInitializationArgs();
+        args.TablePrefix = "QRTZ_";
+        args.InstanceName = "TESTSCHED";
+        args.InstanceId = "INSTANCE";
+        args.DbProvider = dbProvider;
+        args.TypeLoadHelper = new SimpleTypeLoadHelper();
 
-            A.CallTo(() => dataParameterCollection.Add(A<object>._)).Invokes(x=>
-            {
-                dataParameterCollectionOutputs.Add(x.Arguments.Single());
-            });
+        var adoDelegate = new StdAdoDelegate();
+        adoDelegate.Initialize(args);
 
-            A.CallTo(dbCommand)
-                .Where(x => x.Method.Name == "get_DbParameterCollection")
-                .WithReturnType<DbParameterCollection>()
-                .Returns(dataParameterCollection);
+        var dbConnection = new StubConnection();
+        var conn = new ConnectionAndTransactionHolder(dbConnection, null);
+        var jobDetail = A.Fake<IJobDetail>();
+        var jobDataMap = new JobDataMap();
+        jobDataMap.ClearDirtyFlag();
+        cronTriggerImpl.JobDataMap = jobDataMap;
 
-            var metaData = A.Fake<DbMetadata>();
-            A.CallTo(() => dbProvider.Metadata).Returns(metaData);
+        //Act
+        await adoDelegate.UpdateTrigger(conn, cronTriggerImpl, "state", jobDetail);
 
-            Func<string, string> paramFunc = x => x;
-            A.CallTo(() => metaData.GetParameterName(A<string>.Ignored)).ReturnsLazily(paramFunc);
+        //Assert
+        var resultDataParameters = dataParameterCollectionOutputs.Select(x => x as IDataParameter).Where(x => x.ParameterName == "triggerType").FirstOrDefault();
+        Assert.That(resultDataParameters.Value, Is.EqualTo("CRON"));
+    }
 
-            DelegateInitializationArgs args = new DelegateInitializationArgs();
-            args.TablePrefix = "QRTZ_";
-            args.InstanceName = "TESTSCHED";
-            args.InstanceId = "INSTANCE";
-            args.DbProvider = dbProvider;
-            args.TypeLoadHelper = new SimpleTypeLoadHelper();
+    [Test]
+    public async Task CronTrigger_WhenExistingTriggerIsSimple_SwitchesTypeToCron()
+    {
+        //Arrange
+        var cronTriggerImpl = new CronTriggerImpl("Trigger", "Trigger.Group", "JobName", "JobGroup", "0 15 23 * * ?");
+        cronTriggerImpl.CalendarName = "calName";
+        cronTriggerImpl.MisfireInstruction = 1;
+        cronTriggerImpl.Description = "Description";
+        cronTriggerImpl.SetPreviousFireTimeUtc(new DateTimeOffset(new DateTime(2010, 1, 1)));
+        cronTriggerImpl.SetNextFireTimeUtc(new DateTimeOffset(new DateTime(2010, 2, 1)));
+        cronTriggerImpl.JobKey = new JobKey("JobKey", "JobKeyGroup");
+        cronTriggerImpl.Priority = 1;
 
-            var adoDelegate = new StdAdoDelegate();
-            adoDelegate.Initialize(args);
+        // Existing trigger type is SIMPLE (we're switching from Simple to Cron)
+        var selectTypeReader = A.Fake<DbDataReader>();
+        A.CallTo(() => selectTypeReader.ReadAsync(CancellationToken.None))
+            .Returns(true);
+        A.CallTo(() => selectTypeReader[AdoConstants.ColumnTriggerType])
+            .Returns(AdoConstants.TriggerTypeSimple);
 
-            var dbConnection = new StubConnection();
-            var conn = new ConnectionAndTransactionHolder(dbConnection, null);
-            var jobDetail = A.Fake<IJobDetail>();
-            var jobDataMap = new JobDataMap();
-            jobDataMap.ClearDirtyFlag();
-            cronTriggerImpl.JobDataMap = jobDataMap;
+        var selectTypeCommand = A.Fake<DbCommand>();
+        A.CallTo(selectTypeCommand)
+            .Where(x => x.Method.Name == "ExecuteDbDataReaderAsync")
+            .WithReturnType<Task<DbDataReader>>()
+            .Returns(selectTypeReader);
 
-            //Act
-            await adoDelegate.UpdateTrigger(conn, cronTriggerImpl, "state", jobDetail);
+        var dbProvider = A.Fake<IDbProvider>();
+        var dbCommand = A.Fake<DbCommand>();
 
-            //Assert
-            var resultDataParameters = dataParameterCollectionOutputs.Select(x => x as IDataParameter).Where(x => x.ParameterName == "triggerType").FirstOrDefault();
-            Assert.AreEqual("CRON", resultDataParameters.Value);
-        }
+        var createCommandCallCount = 0;
+        A.CallTo(() => dbProvider.CreateCommand()).ReturnsLazily(() =>
+            ++createCommandCallCount == 1 ? selectTypeCommand : dbCommand);
+
+        var dataParameterCollection = A.Fake<DbParameterCollection>();
+
+        Func<DbParameter> dataParam = () => new SqlParameter();
+        A.CallTo(dbProvider)
+            .Where(x => x.Method.Name == "CreateDbParameter")
+            .WithReturnType<DbParameter>()
+            .ReturnsLazily(dataParam);
+
+        A.CallTo(dbCommand)
+            .Where(x => x.Method.Name == "CreateDbParameter")
+            .WithReturnType<DbParameter>()
+            .ReturnsLazily(dataParam);
+
+        var dataParameterCollectionOutputs = new List<object>();
+
+        A.CallTo(() => dataParameterCollection.Add(A<object>._)).Invokes(x =>
+        {
+            dataParameterCollectionOutputs.Add(x.Arguments.Single());
+        });
+
+        A.CallTo(dbCommand)
+            .Where(x => x.Method.Name == "get_DbParameterCollection")
+            .WithReturnType<DbParameterCollection>()
+            .Returns(dataParameterCollection);
+
+        A.CallTo(() => dbProvider.Metadata).Returns(new DbMetadata());
+
+        DelegateInitializationArgs args = new DelegateInitializationArgs();
+        args.TablePrefix = "QRTZ_";
+        args.InstanceName = "TESTSCHED";
+        args.InstanceId = "INSTANCE";
+        args.DbProvider = dbProvider;
+        args.TypeLoadHelper = new SimpleTypeLoadHelper();
+
+        var adoDelegate = new StdAdoDelegate();
+        adoDelegate.Initialize(args);
+
+        var dbConnection = new StubConnection();
+        var conn = new ConnectionAndTransactionHolder(dbConnection, null);
+        var jobDetail = A.Fake<IJobDetail>();
+        var jobDataMap = new JobDataMap();
+        jobDataMap.ClearDirtyFlag();
+        cronTriggerImpl.JobDataMap = jobDataMap;
+
+        //Act
+        await adoDelegate.UpdateTrigger(conn, cronTriggerImpl, "state", jobDetail);
+
+        //Assert: trigger type in base update should be CRON
+        var triggerTypeParam = dataParameterCollectionOutputs
+            .Select(x => x as IDataParameter)
+            .FirstOrDefault(x => x?.ParameterName == "triggerType");
+        Assert.That(triggerTypeParam?.Value, Is.EqualTo(AdoConstants.TriggerTypeCron), "triggerType parameter should be set to CRON");
+
+        // Assert: cron expression should be set (from InsertExtendedTriggerProperties for CRON)
+        var cronExpressionParam = dataParameterCollectionOutputs
+            .Select(x => x as IDataParameter)
+            .FirstOrDefault(x => x?.ParameterName == "triggerCronExpression");
+        Assert.That(cronExpressionParam, Is.Not.Null, "triggerCronExpression parameter should have been set during CRON trigger insertion");
+        Assert.That(cronExpressionParam!.Value, Is.EqualTo("0 15 23 * * ?"));
     }
 }

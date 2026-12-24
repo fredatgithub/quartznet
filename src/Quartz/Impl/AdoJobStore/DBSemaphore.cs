@@ -1,4 +1,4 @@
-#region License
+﻿#region License
 
 /*
  * All content copyright Marko Lahma, unless otherwise indicated. All rights reserved.
@@ -19,246 +19,235 @@
 
 #endregion
 
-using System;
-using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Collections.Concurrent;
+
+using Microsoft.Extensions.Logging;
 
 using Quartz.Impl.AdoJobStore.Common;
-using Quartz.Logging;
-using Quartz.Util;
+using Quartz.Diagnostics;
 
-namespace Quartz.Impl.AdoJobStore
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
+
+namespace Quartz.Impl.AdoJobStore;
+
+/// <summary>
+/// Base class for database based lock handlers for providing thread/resource locking
+/// in order to protect resources from being altered by multiple threads at the
+/// same time.
+/// </summary>
+/// <author>Marko Lahma (.NET)</author>
+public abstract class DBSemaphore : StdAdoConstants, ISemaphore, ITablePrefixAware
 {
+    private readonly ConcurrentDictionary<ThreadLockKey, object?> locks = new();
+
+    private string sql = null!;
+    private string insertSql = null!;
+
+    private string tablePrefix = null!;
+
+    private string? schedName;
+
+    private string expandedSQL = null!;
+    private string expandedInsertSQL = null!;
+
     /// <summary>
-    /// Base class for database based lock handlers for providing thread/resource locking
-    /// in order to protect resources from being altered by multiple threads at the
-    /// same time.
+    /// Initializes a new instance of the <see cref="DBSemaphore"/> class.
     /// </summary>
-    /// <author>Marko Lahma (.NET)</author>
-    public abstract class DBSemaphore : StdAdoConstants, ISemaphore, ITablePrefixAware
+    /// <param name="tablePrefix">The table prefix.</param>
+    /// <param name="schedName">the scheduler name</param>
+    /// <param name="defaultInsertSQL">The SQL.</param>
+    /// <param name="defaultSQL">The default SQL.</param>
+    /// <param name="dbProvider">The db provider.</param>
+    protected DBSemaphore(
+        string tablePrefix,
+        string? schedName,
+        string defaultSQL,
+        string defaultInsertSQL,
+        IDbProvider dbProvider)
     {
-        private readonly object syncRoot = new object();
-        private readonly Dictionary<Guid, HashSet<string>> locks = new Dictionary<Guid, HashSet<string>>();
+        logger = LogProvider.CreateLogger<DBSemaphore>();
+        this.schedName = schedName;
+        this.tablePrefix = tablePrefix;
+        SQL = defaultSQL;
+        InsertSQL = defaultInsertSQL;
+        AdoUtil = new AdoUtil(dbProvider);
+    }
 
-        private string sql;
-        private string insertSql;
+    /// <summary>
+    /// Gets the log.
+    /// </summary>
+    /// <value>The log.</value>
+    internal ILogger<DBSemaphore> logger { get; }
 
-        private string tablePrefix;
+    /// <summary>
+    /// Execute the SQL that will lock the proper database row.
+    /// </summary>
+    protected abstract ValueTask ExecuteSQL(
+        Guid requestorId,
+        ConnectionAndTransactionHolder conn,
+        string lockName,
+        string expandedSql,
+        string expandedInsertSql,
+        CancellationToken cancellationToken);
 
-        private string schedName;
-
-        private string expandedSQL;
-        private string expandedInsertSQL;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="DBSemaphore"/> class.
-        /// </summary>
-        /// <param name="tablePrefix">The table prefix.</param>
-        /// <param name="schedName">the scheduler name</param>
-        /// <param name="defaultInsertSQL">The SQL.</param>
-        /// <param name="defaultSQL">The default SQL.</param>
-        /// <param name="dbProvider">The db provider.</param>
-        protected DBSemaphore(
-            string tablePrefix, 
-            string schedName, 
-            string defaultSQL, 
-            string defaultInsertSQL, 
-            IDbProvider dbProvider)
+    /// <summary>
+    /// Grants a lock on the identified resource to the calling thread (blocking
+    /// until it is available).
+    /// </summary>
+    /// <returns>true if the lock was obtained.</returns>
+    public async ValueTask<bool> ObtainLock(
+        Guid requestorId,
+        ConnectionAndTransactionHolder? conn,
+        string lockName,
+        CancellationToken cancellationToken = default)
+    {
+        var isDebugEnabled = logger.IsEnabled(LogLevel.Debug);
+        if (isDebugEnabled)
         {
-            Log = LogProvider.GetLogger(GetType());
-            this.schedName = schedName;
-            this.tablePrefix = tablePrefix;
-            SQL = defaultSQL;
-            InsertSQL = defaultInsertSQL;
-            AdoUtil = new AdoUtil(dbProvider);
+            logger.LogDebug("Lock '{LockName}' is desired by: {RequestorId}", lockName, requestorId);
         }
 
-        /// <summary>
-        /// Gets the log.
-        /// </summary>
-        /// <value>The log.</value>
-        internal ILog Log { get; }
-
-        /// <summary>
-        /// Execute the SQL that will lock the proper database row.
-        /// </summary>
-        protected abstract Task ExecuteSQL(
-            Guid requestorId,
-            ConnectionAndTransactionHolder conn, 
-            string lockName, 
-            string expandedSql, 
-            string expandedInsertSql,
-            CancellationToken cancellationToken);
-
-        /// <summary>
-        /// Grants a lock on the identified resource to the calling thread (blocking
-        /// until it is available).
-        /// </summary>
-        /// <returns>true if the lock was obtained.</returns>
-        public async Task<bool> ObtainLock(
-            Guid requestorId, 
-            ConnectionAndTransactionHolder conn,
-            string lockName,
-            CancellationToken cancellationToken = default)
+        var key = new ThreadLockKey(requestorId, lockName);
+        if (!IsLockOwner(key))
         {
-            if (Log.IsDebugEnabled())
-            {
-                Log.DebugFormat("Lock '{0}' is desired by: {1}", lockName, requestorId);
-            }
-            if (!IsLockOwner(requestorId, lockName))
-            {
-                await ExecuteSQL(requestorId, conn, lockName, expandedSQL, expandedInsertSQL, cancellationToken).ConfigureAwait(false);
+            await ExecuteSQL(requestorId, conn!, lockName, expandedSQL, expandedInsertSQL, cancellationToken)
+                .ConfigureAwait(false);
 
-                if (Log.IsDebugEnabled())
-                {
-                    Log.DebugFormat("Lock '{0}' given to: {1}", lockName, requestorId);
-                }
-
-                lock (syncRoot)
-                {
-                    if (!locks.TryGetValue(requestorId, out var requestorLocks))
-                    {
-                        requestorLocks = new HashSet<string>();
-                        locks[requestorId] = requestorLocks;
-                    }
-                    requestorLocks.Add(lockName);
-                }
-            }
-            else if (Log.IsDebugEnabled())
+            if (isDebugEnabled)
             {
-                Log.DebugFormat("Lock '{0}' Is already owned by: {1}", lockName, requestorId);
+                logger.LogDebug("Lock '{LockName}' given to: {RequestorId}", lockName, requestorId);
             }
 
-            return true;
+            return locks.TryAdd(key, null);
         }
-
-        /// <summary>
-        /// Release the lock on the identified resource if it is held by the calling
-        /// thread.
-        /// </summary>
-        public Task ReleaseLock(
-            Guid requestorId, 
-            string lockName,
-            CancellationToken cancellationToken = default)
+        else
         {
-            if (IsLockOwner(requestorId, lockName))
+            if (isDebugEnabled)
             {
-                lock (syncRoot)
-                {
-                    if (locks.TryGetValue(requestorId, out var requestorLocks))
-                    {
-                        requestorLocks.Remove(lockName);
-                        if (requestorLocks.Count == 0)
-                        {
-                            locks.Remove(requestorId);
-                        }
-                    }
-                }
-                if (Log.IsDebugEnabled())
-                {
-                    Log.DebugFormat("Lock '{0}' returned by: {1}", lockName, requestorId);
-                }
+                logger.LogDebug("Lock '{LockName}' Is already owned by: {RequestorId}", lockName, requestorId);
             }
-            else if (Log.IsWarnEnabled())
-            {
-                Log.WarnException($"Lock '{lockName}' attempt to return by: {requestorId} -- but not owner!",
-                    new Exception("stack-trace of wrongful returner"));
-            }
-
-            return TaskUtil.CompletedTask;
+            return false;
         }
+    }
 
-        /// <summary>
-        /// Determine whether the calling thread owns a lock on the identified
-        /// resource.
-        /// </summary>
-        private bool IsLockOwner(Guid requestorId, string lockName)
+    /// <summary>
+    /// Release the lock on the identified resource if it is held by the calling
+    /// thread.
+    /// </summary>
+    public ValueTask ReleaseLock(
+        Guid requestorId,
+        string lockName,
+        CancellationToken cancellationToken = default)
+    {
+        var key = new ThreadLockKey(requestorId, lockName);
+        if (IsLockOwner(key))
         {
-            lock (syncRoot)
+            locks.TryRemove(key, out _);
+
+            if (logger.IsEnabled(LogLevel.Debug))
             {
-                return locks.TryGetValue(requestorId, out var requestorLocks) && requestorLocks.Contains(lockName);
+                logger.LogDebug("Lock '{LockName}' returned by: {RequestorId}", lockName, requestorId);
             }
         }
-
-        /// <summary>
-        /// This Semaphore implementation does use the database.
-        /// </summary>
-        public bool RequiresConnection => true;
-
-        protected string SQL
+        else if (logger.IsEnabled(LogLevel.Warning))
         {
-            get => sql;
-            set
-            {
-                if (!value.IsNullOrWhiteSpace())
-                {
-                    sql = value.Trim();
-                }
-                SetExpandedSql();
-            }
+            logger.LogWarning("Lock '{LockName}' attempt to return by: {RequestorId} -- but not owner!", lockName, requestorId);
+            logger.LogWarning("stack-trace of wrongful returner: {Stacktrace}", Environment.StackTrace);
         }
 
-        protected string InsertSQL
-        {
-            set
-            {
-                if (!value.IsNullOrWhiteSpace())
-                {
-                    insertSql = value.Trim();
-                }
+        return default;
+    }
 
-                SetExpandedSql();
+    /// <summary>
+    /// Determine whether the calling thread owns a lock on the identified
+    /// resource.
+    /// </summary>
+    private bool IsLockOwner(in ThreadLockKey key)
+    {
+        return locks.ContainsKey(key);
+    }
+
+    /// <summary>
+    /// This Semaphore implementation does use the database.
+    /// </summary>
+    public bool RequiresConnection => true;
+
+    protected string SQL
+    {
+        get => sql;
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                sql = value.Trim();
             }
+
+            SetExpandedSql();
+        }
+    }
+
+    protected string InsertSQL
+    {
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                insertSql = value.Trim();
+            }
+
+            SetExpandedSql();
+        }
+    }
+
+    private void SetExpandedSql()
+    {
+        if (TablePrefix is not null && sql is not null && insertSql is not null)
+        {
+            expandedSQL = AdoJobStoreUtil.ReplaceTablePrefix(sql, TablePrefix);
+            expandedInsertSQL = AdoJobStoreUtil.ReplaceTablePrefix(insertSql, TablePrefix);
+        }
+    }
+
+    public string? SchedName
+    {
+        get => schedName;
+        set => schedName = value;
+    }
+
+    /// <summary>
+    /// Gets or sets the table prefix.
+    /// </summary>
+    /// <value>The table prefix.</value>
+    public string TablePrefix
+    {
+        get => tablePrefix;
+        set
+        {
+            tablePrefix = value;
+            SetExpandedSql();
+        }
+    }
+
+    protected IAdoUtil AdoUtil { get; }
+
+    private readonly struct ThreadLockKey : IEquatable<ThreadLockKey>
+    {
+        private readonly Guid requestorId;
+        private readonly string lockName;
+        private readonly int hashCode;
+
+        public ThreadLockKey(Guid requestorId, string lockName)
+        {
+            this.requestorId = requestorId;
+            this.lockName = lockName;
+            hashCode = (requestorId.GetHashCode() * 397) ^ lockName.GetHashCode();
         }
 
-        private void SetExpandedSql()
-        {
-            if (TablePrefix != null && SchedName != null && sql != null && insertSql != null)
-            {
-                expandedSQL = AdoJobStoreUtil.ReplaceTablePrefix(sql, TablePrefix, SchedulerNameLiteral);
-                expandedInsertSQL = AdoJobStoreUtil.ReplaceTablePrefix(insertSql, TablePrefix, SchedulerNameLiteral);
-            }
-        }
+        public bool Equals(ThreadLockKey other)
+            => requestorId.Equals(other.requestorId) && string.Equals(lockName, other.lockName, StringComparison.Ordinal);
 
-        private string schedNameLiteral;
+        public override bool Equals(object? obj) => obj is ThreadLockKey other && Equals(other);
 
-        protected string SchedulerNameLiteral
-        {
-            get
-            {
-                if (schedNameLiteral == null)
-                {
-                    schedNameLiteral = "'" + schedName + "'";
-                }
-                return schedNameLiteral;
-            }
-        }
-
-        public string SchedName
-        {
-            get => schedName;
-            set
-            {
-                schedName = value;
-                SetExpandedSql();
-            }
-        }
-
-        /// <summary>
-        /// Gets or sets the table prefix.
-        /// </summary>
-        /// <value>The table prefix.</value>
-        public string TablePrefix
-        {
-            get => tablePrefix;
-            set
-            {
-                tablePrefix = value;
-                SetExpandedSql();
-            }
-        }
-
-        protected AdoUtil AdoUtil { get; }
+        public override int GetHashCode() => hashCode;
     }
 }
