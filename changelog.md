@@ -2,9 +2,699 @@
 
 [http://www.quartz-scheduler.net](http://www.quartz-scheduler.net)
 
+## Release 4.0.0, T.B.D
+
+### BREAKING CHANGES
+
+  * A lot of types were sealed and/or internalized, these can be opened later on if needed. We are just trying to minimize API surface that needs to be maintained
+  * netstandard2.0 build no longer reference System.Configuration.ConfigurationManager and thus there's no support for Full Framework style .config files
+  * **JobKey** and **TriggerKey** now throw an **ArgumentNullException** when you specify **null** for _name_ or _group_ (#1359)
+  * The following properties have been removed from **AbstractTrigger** as they represent information that is already available through the **Key** and **JobKey** properties:
+    * Name
+    * GroupName
+    * JobName
+    * JobGroup
+    * FullName
+  * Triggers can no longer be constructed with a **null** group name (#1359)
+  * The *endUtc* argument of **SimpleTriggerImpl** is no longer nullable.
+  * If a value is explicitly specified for "IdleWaitTime", we will no longer silently ignore the value (and use
+    a default value of 30 seconds instead) if it's less than or equal to **zero**.
+  * If you use **StdSchedulerFactory** to create a scheduler, we will no longer reject an **IdleWaitTime** that
+    is greater than **zero** but less than **1000 milliseconds**.
+  * An negative value for **IdleWaitTime** or **BatchTimeWindow** will no longer be accepted.
+  * For **MaxBatchSize**, a value less than or equal to **zero** will be rejected.
+  * The ctor for **QuartzScheduler** no longer takes an **idleWaitTime** argument. This value
+    is now obtained from a newly introduced **IdleWaitTime** property on **QuartzSchedulerResources**.
+
+  * `SystemTime` was removed as way to provide "now", you can inject `TimeProvider` via configuration or `SchedulerBuilder.UseTimeProvider<T>()`
+
+  * The `Equals(StringOperator? other)` method of **StringOperator** is now also virtual to allow it to be
+    overridden in pair with `Equals(object? obj)` and `GetHashCode()`.
+
+  * The **Quartz.Util.DictionaryExtensions** type was removed.
+
+  * The 'Get(TKey key)' method of **DirtyFlagMap<TKey,TValue>** has been removed. You can instead use the
+    this[TKey key] indexer or `TryGetValue(TKey key, out TValue value)` to obtain the value for a given key.
+
+  * (Logging): `LibLog` has been removed and replaced with `Microsoft.Logging.Abstractions` (#1480).
+
+  * The following properties of **DirtyFlagMap<TKey,TValue>** are now explicit interface implementations:
+    * IsReadOnly
+    * IsFixedSize
+    * SyncRoot
+    * IsSynchronized
+
+  * A **IJobStore** that implements **IJobListener** no longer automatically receives all events. You should
+    instead register it as job listener using the **ListenerManager** of the **QuartzScheduler**.
+
+  * **QuartzScheduler** no longer defines a default protected ctor. You should use ctor((QuartzSchedulerResources resources)
+    to initialize the **QuartzScheduler**.
+
+  * To improve performance and reduce allocations, `IListenerManager.GetJobListeners()` now returns (a shallow copy of)
+    the registered **IJobListener** instances as an array instead of an **IReadOnlyCollection<IJobListener>**.
+
+  * **QuartzScheduler** no longer defines properties and methods for accessing or manipulating internal job listeners.
+    **ListenerManager** on **QuartzScheduler** allows more control over the events that a **IJobListener** will
+    receive.
+
+  * To improve performance and reduce allocations, `IListenerManager.GetTriggerListeners()` now returns (a shallow copy of)
+    the registered **ITriggerListener** instances as an array instead of an **IReadOnlyCollection<ITriggerListener>**.
+
+  * **QuartzScheduler** no longer defines properties and methods for accessing or manipulating internal trigger listeners.
+    **ListenerManager** on **QuartzScheduler** allows more control over the events that a **ITriggerListener** will
+    receive.
+
+  * Introduce JobType to allow storing job's type information without actual Type instance (#1610)
+
+  * IJobExecutionContext.RecoveringTriggerKey now returns null if IJobExecutionContext.Recovering is false instead of throwing exception.
+
+  * `Task` return types and parameters have been changed to `ValueTask`.  Any consumers of Quartz expecting a `Task` will require to update the signatures to `ValueTask`,
+     or use the `AsTask()` Method on ValueTask to Return the `ValueTask` as a `Task`  (#988)
+
+  * `IJobFactory.NewJob` now returns `ValueTask<IJob>` and accepts a `CancellationToken`, allowing factories to perform asynchronous work
+    (such as resolving tenant context from an external store) before producing a job instance. Existing synchronous implementations should return
+    `new ValueTask<IJob>(job)`. Built-in factories that derive from `SimpleJobFactory` can call the new protected `InstantiateJobCore` helper
+    when they need a job instance from the synchronous code path. (#3045)
+
+  * To configure JSON serialization to be used in job store instead of old `UseJsonSerializer` you should now use either `UseSystemTextJsonSerializer` or `UseNewtonsoftJsonSerializer`
+    and remove the old package reference `Quartz.Serialization.Json` (and if Newtonsoft used, reference `Quartz.Serialization.Newtonsoft`). Change was made to distinguish the two common
+    serializers that are being used (System.Text.Json and JSON.NET).
+
+  * `Quartz.Extensions.DependencyInjection`, `Quartz.Extensions.Hosting` and `Quartz.Serialization.SystemTextJson`  were merged to be part of main Quartz package, you can now remove those package references
+
+  * `JobStoreSupport`'s `GetNonManagedTXConnection` and `GetConnection` return signatures changed from `ConnectionAndTransactionHolder` to `ValueTask<ConnectionAndTransactionHolder>`
+
+  * `DirectSchedulerFactory.CreateScheduler` must now be `await`ed
+
+#### Cron Parser
+
+  * Add cron parser support for 'L' and 'LW' in expression combinations for daysOfMonth (#1939) (#1288)
+  * Add cron parser support for `LW-<OFFSET>`. i.e. `LW-2` (calculate the Last weekday then offset by -2) (#1287)
+    If the calculated day would cross a month boundary it will be reset to the 1st of the month. (e.g. LW-30 in Feb will be 1st Feb)
+  * Add cron parser support for day-of-month and day-of-week together. (#1543)
+
+### FIXES
+
+  * Fix for deserializing CronExpression using Json Serializer throwing error calling `GetNextValidTimeAfter`.  (#1996)
+    `IDeserializationCallback` interface was removed from class `CronExpression` and the deserialization logic
+    added to the constructor `CronExpression(SerializationInfo info, StreamingContext context)`.
+
+
+## Release 3.14.0, Mar 8 2025
+
+This release contains small improvements and new NET 8 and 9 targets with removal of obsolete NET 6 target. RAMJobStore now uses
+new Lock type under the hood when using NET 9 target.
+
+* CHANGES
+    * Add NET 8 and NET 9 targets, remove NET 6 target (#2707)
+
+* FIXES
+    * Change DirtyFlagMap.Add to use AllowNullAttribute instead of MaybeNullAttribute (#2660)
+    * Don't transition triggers to error state on scheduler shutdown/disposal (#2704)
+    * Handle hosted service stopping during startup gracefully (#2705)
+
+## Release 3.13.1, Nov 2 2024
+
+This release contains small improvements and fixes.
+
+* CHANGES
+    * Backport make DirtyFlagMap implement IReadOnlyDictionary<TKey, TValue> (#2617)
+
+* FIXES
+    * Use invariant culture for StdAdoConstants SQL formatting (#2570)
+    * OpenTracing: using IJobDiagnosticData instead of IJobExecutionContext (#2578)
+
+## Release 3.13.0, Aug 10 2024
+
+This release removes aims to modernise targeted platforms and used dependencies.
+
+The `System.Configuration.ConfigurationManager` reference from non-framework builds. This means
+using App.config's `<quartz>` section as Quartz configuration source is only supported on .NET Framework builds. This
+change was made to reduce legacy dependencies and to make Quartz more compatible with modern .NET.
+
+The `netcoreapp3.1` target has been removed from DI and hosting integration package which makes NET 6 the lowest supported
+modern runtime version for those packages.
+
+* CHANGES
+    * Remove System.Configuration.ConfigurationManager package reference (#2513)
+    * Remove netcoreapp3.1 support and trim dependencies (#2507)
+
+
+## Release 3.12.0, Aug 3 2024
+
+This release aims to alleviate some problems that have been present then Quartz's own global singletons clash
+with DI containers singleton concept when DI container is being torn down during testing. Now both scheduler repository
+and DB connection manager are scoped inside DI container and share container's lifetime.
+
+If you want to have multiple service collections sharing same global state, you should manually register `IDbConnectionManager`
+and `ISchedulerRepository` to DI as singletons pointing to global object instances.
+
+* NEW FEATURES
+    * Add custom trigger serializer support for Newtonsoft integration (#2480)
+
+* CHANGES
+    * Change scheduler repository to be singleton scoped to DI under MS DI integration (#2502)
+    * Change DB connection manager to be singleton scoped under MS DI integration (#2504)
+
+* FIXES
+    * Make scheduler registration cleanup more robust during shutdown (#2498)
+
+## Release 3.11.0, Jul 7 2024
+
+* NEW FEATURES
+    * Add support for `DbDataSource` (#2439)
+    * Allow MSSQL Init Database script to be configured to not delete existing tables (#2449)
+
+* CHANGES
+    * Update build actions to use `checkout/@v4` for Docs and Qodana (#2451)
+    * Change `NativeJob` to use `RuntimeInformation.IsOSPlatform` instead of env var (#2411)
+
+* FIXES
+    * Fix issues with STJ serializer (#2434)
+    * Fix `DirtyFlagMap` enumerator behaviors (#2445)
+    * Improve binary to JSON migration support and documentation (#2458)
+    * Don't create intermediate `MemoryStream` in `SystemTextJsonObjectSerializer` (#2418)
+
+
+## Release 3.10.0, Jun 26 2024
+
+* NEW FEATURES
+    * Add support for `System.Text.Json` serializer (#2416)
+
+* CHANGES
+    * Use `newtonsoft` as preferred JSON serializer type alias (#2412)
+    * Change `NativeJob` to use `RuntimeInformation.IsOSPlatform` instead of env var (#2411)
+
+* FIXES
+    * Fix `NativeJob` crashing when working directory parameter missing (#2407)
+
+## Release 3.9.0, May 9 2024
+
+* Fix Holiday Calendar with Nested Calendars sometimes crashing when resolving NextIncludedTime (#2270)
+* Add WithDailyTimeIntervalSchedule overload with explicit interval and interval unit (#1152)
+* Improve performance of DailyCalendar.GetNextIncludedTimeUtc (#2285)
+* Add support for IAsyncDisposable jobs and MS DI resources (#2335)
+* Make IJobWrapper public (#2313)
+
+
+## Release 3.8.1, Feb xx 2024
+
+* Fix handling of env var quartz.config (#2212) (#2213)
+* Use configured type loader in scheduler factory init (#2268)
+
+
+## Release 3.8.0, Nov 18 2023
+
+* CHANGES
+    * `TryGetString` method added to JobDataMap (#2125)
+    * Add NET 8.0 targeting for examples, tests and integration projects (#2192)
+    * Upgrade TimeZoneConverter to version 6.1.0 (#2194)
+    * Improve trimming compatibility (#2195, #2131, #2197)
+
+* FIXES
+    * JobDataMap `TryGetXXX` methods will now correctly return true/false if a key value can be retrieved (or not) (#2125)
+    * JobDataMap `GetXXX` methods throw KeyNotFoundException if the key does not exist on the JobDataMap (#2125)
+    * JobDataMap `GetXXX` methods throw InvalidCastException if null value for non nullable types is found. (#2125)
+    * DailyCalendar should use same time zone offset for all checks (#2113)
+    * SendMailJob will now throw JobExecutionException on BuildMessage construction failure due to missing mandatory params. (#2126)
+    * JobInterruptMonitorPlugin should tolerate missing JobDataMapKeyAutoInterruptable (#2191)
+    * XMLSchedulingDataProcessorPlugin not using custom TypeLoader #2131
+
+## Release 3.7.0, xxx xx 2023
+
+* CHANGES
+
+    * Mark UseJsonSerializer as obsolete, one should use UseNewtonsoftJsonSerializer (#2077)
+    * Removed obsolete UseMicrosoftDependencyInjectionScopedJobFactory(), mark UseMicrosoftDependencyInjectionJobFactory() obsolete (#2085)
+
+* FIXES
+
+    * Now omitting UseMicrosoftDependencyInjectionJobFactory() should actually work as it will be the default (#2085)
+
+
+## Release 3.6.3, Jun 25 2023
+
+To celebrate my daughter's 8th birthday, let's have a maintenance release. This release bring important fix to scoped
+job dependency disposal which had regressed in 3.6.1 release.
+
+* FIXES
+
+    * Performance issues reading large job objects from AdoJobStore on SQL Server (#2054)
+    * ScopedJob is no longer disposed when using MS DI (#1954)
+    * Persistence of extended properties not working when the trigger type is changed (#2040)
+    * PersistJobDataAfterExecution not set when loading job detail data from database (#2014)
+    * JobInterruptMonitor Plugin should read MaxRunTime from MergedJobDataMap (#2004)
+    * Fix unable to get any job related information when using IObserver (#1966)
+    * ServiceCollectionSchedulerFactory.GetNamedConnectionString passes wrong value to base (#1960)
+    * CronExpression.BuildExpression() fails to catch this invalid expression: 0 0 * * * ?h (#1953)
+    * QuartzServiceCollectionExtensions is ambiguous between Quartz.AspNetCore and Quartz.Extensions.Hosting (#1948)
+
+## Release 3.6.2, Feb 25 2023
+
+This is fix to a fix release, 3.6.1 introduced a regression to job selection logic when using persistent job store.
+
+* FIXES
+
+    * Fix SqlSelectJobDetail to include IS_NONCONCURRENT #1927
+
+
+## Release 3.6.1, Feb 25 2023
+
+This bug fix release contains an important fix to anyone configuring jobs using job builder's `DisallowConcurrentExecution()`
+without having the attribute `DisallowConcurrentExecutionAttribute` on type itself.
+
+* FIXES
+
+    * Add missing "disallow concurrency" materialization for jobs (#1923)
+    * Allow accessing the wrapped scoped job instance from job execution context (#1917)
+    * JobDiagnosticsWriter can throw error when writing context data (#1191)
+
+## Release 3.6.0, Jan 29 2023
+
+This release contains new API to reset errored trigger state in job store, some bug fixes and refinement of package dependencies/targets.
+
+* NEW FEATURES
+
+    * Add explicit netcoreapp3.1 and net6.0 targets to MS integration projects (#1879)
+    * Use IHostApplicationLifetime instead of IApplicationLifetime in >= netcoreapp3.1 Hosting targets (#1593)
+    * Add ResetTriggerFromErrorState functionality (#1904)
+
+* FIXES
+
+    * Fix named connection string resolution when using MS DI and its configuration system (#1839)
+    * Upgrade to System.Configuration.ConfigurationManager 6.0.1 to avoid vulnerable dependency chain (#1792)
+    * Fix configuration handling for custom DB provider (#1795)
+    * Add extra overloads for registering listeners (#1852)
+    * JobDataMap.TryGetGuidValue should return Guid instead of int (#1856)
+    * Upgrade to Newtonsoft.Json 13.0.1 (#1859)
+
+
+## Release 3.5.0, Sep 18 2022
+
+* NEW FEATURES
+
+    * Allow PersistJobDataAfterExecution and ConcurrentExecutionDisallowed to be explicitly set in JobBuilder and pulled up to IJobConfigurator (#1575)
+    * Add TryGet functions to JobDataMap and StringKeyDirtyFlagMap (#1592)
+    * Add UseMySqlConnector overload for DB configuration (#1621)
+    * Validate database schema during scheduler initialization (#1716)
+    * Support DataSource name configuration (#1710)
+    * Add "UsePersistentStore<T> where T : IJobStore" in DI Extension (#1715)
+
+* FIXES
+
+    * Make RAMJobStore.RemoveJobInternal return true even if job has no triggers (#1580)
+    * Configuration property `quartz.jobStore.dbRetryInterval` will be correctly set when constructing the Scheduler JobStore.
+        * If you previously had configuration with the key `quartz.scheduler.dbFailureRetryInterval` please change to the above mentioned key.
+    * DailyCalendar doesn't include first and last millisecond of day in checks (#1665)
+    * StdSchedulerFactory and derived factories are not thread-safe (#1587)
+    * Change QuartzOptions to inherit from Dictionary<string, string?> instead of NameValueCollection to fix Microsoft.Extensions.Configuration 7 RC integration (#1748)
+
+* IMPROVEMENTS
+
+    * Reduce scheduler initialization logging noise (#1752)
+
+
+## Release 3.4.0, Mar 27 2022
+
+This release has Quartz jobs start executing only after application startup completes successfully, unless QuartzHostedServiceOptions are used to specify otherwise.
+By default, this prevents jobs from running while the application is still starting, and it alleviates the need to use arbitrary start delays to achieve the effect manually.
+Quartz.OpenTelemetry.Instrumentation has been marked obsolete as there's official contrib project on OpenTelemetry project side.
+
+* FIXES
+
+  * Fix for job type loading after version change (#1286)
+  * Fix StartDelayed delaying the start of other hosted services (#1314)
+  * Set NextFireTime of the replaced trigger relative to the old trigger's StartTime if the old trigger's PreviousFireTime is null (#1519)
+  * Include InvertTimeRange property in DailyCalendar.Clone (#1522)
+  * QuartzHealthCheck never recovers after detecting failure (#1496)
+  * Microsoft DI integration does not working with Microsoft.Extensions.Hosting v7 preview (#1544)
+
+
+* IMPROVEMENTS
+
+  * Jobs now start executing after application startup completes successfully (#1432)
+  * Support strongly-typed configuration of IDbProvider (#1312)
+  * Add MSSQL Script compatible with SQL 2014 and 2012 (#1337)
+  * Added usage of DisallowConcurrentExecutionAttribute for interfaces (#1345)
+  * Multiple performance improvements (#1351, #1355, #1354, #1353, #1356, #1358)
+  * Increase precision of SimpleTriggerImpl to ticks. (#1360)
+  * Switch from FAKE to NUKE (#1413)
+  * QuartzHostedService now has jobs start after application startup (#1449)
+  * QuartzHostedServiceOptions can let jobs be started as part of application startup, as before this version  (#1432)
+  * Add helper methods to setup Microsoft.Data.Sqlite (#1275)
+  * Quartz will scan job and trigger listeners from MS DI container automatically (#1561)
+
+
+* BREAKING CHANGES
+
+  * Quartz.OpenTelemetry.Instrumentation is now obsolete as there is contrib package on OT side: https://github.com/open-telemetry/opentelemetry-dotnet-contrib/tree/main/src/OpenTelemetry.Instrumentation.Quartz
+  * .NET Framework minimum version is 4.6.2 (previously 4.6.1) (#1549)
+
+
+    * The `Equals(StringOperator? other)` method of **StringOperator** is now also virtual to allow it to be
+      overridden in pair with `Equals(object? obj)` and `GetHashCode()`.
+
+    * The **Quartz.Util.DictionaryExtensions** type was removed.
+
+    * The 'Get(TKey key)' method of **DirtyFlagMap<TKey,TValue>** has been removed. You can instead use the
+      this[TKey key] indexer or `TryGetValue(TKey key, out TValue value)` to obtain the value for a given key.
+
+    * (Logging): `LibLog` has been removed and replaced with `Microsoft.Logging.Abstractions` (#1480).
+
+    * The following properties of **DirtyFlagMap<TKey,TValue>** are now explicit interface implementations:
+      * IsReadOnly
+      * IsFixedSize
+      * SyncRoot
+      * IsSynchronized
+
+## Release 3.3.3, Aug 1 2021
+
+This is a maintenance release mostly fixing some smaller bugs and improving DI API story.
+
+* FIXES
+
+    * Lock 'TRIGGER_ACCESS' attempt to return by: de9325af-3e1c-4ae9-a99b-24be994b75f4 -- but not owner! (#1236)
+    * ScheduleJob shorthand: Job name should match trigger name by default (#1211)
+    * CronTriggerImpl.WillFireOn returns wrong result when TimeZone is specified (#1187)
+    * Race condition in DI scheduler listener initialization (#1117)
+    * JobRunShell handle Job CancellationToken (#1183)
+    * Restore System.Data.SqlClient support on .NET Core (#1181)
+
+* IMPROVEMENTS
+
+    * Replace static loggers with instance-based (#1264)
+    * Expose more configuration options via programmatic APIs (#1263)
+    * Add ConfigureScope extension point to MicrosoftDependencyInjectionJobFactory (#1189)
+    * Update StdAdoConstants.cs (#1186)
+    * Use custom InstantiateType for all instantiations in StdSchedulerFactory (#1185)
+    * Add support for the ISchedulerFactory.StartDelayed in the QuartzHostedService (#1166)
+    * Remove SimpleThreadPool from examples? (#1230)
+
+
+## Release 3.3.2, Apr 9 2021
+
+This release returns the possibility to resolve jobs from Microsoft DI container. Now container is checked first and if not found then
+ActivatorUtilities is used to construct the type with constructor injection support. Now both AllowDefaultConstructor and CreateScope have
+been obsoleted as behavior is now either via DI construction or ActivatorUtilities and scope is always created to prevent resource leaks / double disposal.
+
+Also a problem with host name resolution under WSL2 scenario was fixed.
+
+* FIXES
+
+  * Try resolving jobs from service provider before resorting to ActivatorUtilities (#1159)
+  * Can't get hostname on WSL2+docker host network (#1158)
+
+
+## Release 3.3.1, Apr 8 2021
+
+This release fixes assembly signing problem introduced in 3.3.
+
+* FIXES
+
+  * Remove PublicSign property from csproj (#1155)
+
+
+## Release 3.3, Apr 7 2021
+
+This release addresses problems with using Quartz with .NET Full Framework lower than 4.7.2. ValueTask loading
+could fail due the dependencies brought with activity source support. Now activity sources are only supported when
+using .NET Framework >= 4.7.2 and netstandard >= 2.0. This also raises requirement the same way for package
+Quartz.OpenTelemetry.Instrumentation.
+
+This release also improves trigger acquisition performance when using persistent job store, mostly by reducing network round-trips.
+The semaphore implementations were also re-written to gain more performance.
+
+Also some bug fixes included, thanks to all contributors!
+
+* BREAKING CHANGES
+
+  * Activity source listener is not longer part of net461 build, only net472
+  * Quartz.AspNetCore integration package minimum .NET Core version is now 3.1 for HealthChecks support
+
+* NEW FEATURES
+
+  * Separate build configuration for .NET Framework 4.7.2
+  * OpenTelemetry integration upgraded to target OpenTelemetry 1.0.0-rc1.1
+  * Ported JobInterruptMonitorPlugin from Java version which allows automatic interrupt calls for registered jobs (#1110)
+  * Rewrite semaphore implementations (#1115)
+  * UsingJobData now has Guid and char overloads (#1141)
+  * Add a regular AddJob Type (#1090)
+
+* FIXES
+
+  * Jobs not firing after upgrade to 3.2.x (from 3.0.7) on Microsoft Server 2008 R2 (#1083)
+  * Jobs are not fired (#1072)
+  * MicrosoftDependencyInjectionJobFactory does not inject job properties for scoped jobs (#1106)
+  * XSD schema no longer requires defining durable element if you just want to define recover (#1128)
+  * Stack trace logging fixed in case of reporting invalid lock acquire (#1133)
+  * Disposable job is disposed twice when using UseMicrosoftDependencyInjectionScopedJobFactory (#1120)
+  * QuartzHostedService.StopAsync throws NullReferenceException if StartAsync hasn't been run (#1123)
+
+
+## Release 3.2.4, Jan 19 2021
+
+This release is a maintenance release with couple of bug fixes. The most important fix for this release is that
+now Quartz distinguishes between external code task cancellation (say HttpClient) and job cancellation triggered by using
+the Quartz API's Interrupt method. Earlier Quartz incorrectly considered also other TaskCanceledExceptions as clean instead of being errors.
+
+* FIXES
+
+  * JobRunShell silently handles OperationCanceledException which is not correct in terms of job retry handling (#1064)
+  * Handled exceptions thrown while retrieving the misfired trigger (#1040)
+  * FileScanJob is faling after upgrading from 3.0.7 to 3.2.3 (#1027)
+  * JobBuilder.UsingJobData(string key, string value) should be JobBuilder.UsingJobData(string key, string? value) (#1025)
+
+
+## Release 3.2.3, Oct 31 2020
+
+This release addresses issue with Autofac integration and adds new integration package Quartz.OpenTracing to allow
+integration with OpenTracing.
+
+* NEW FEATURE
+
+  * Add Quartz.OpenTracing support (#1006)
+
+* FIXES
+
+  * Xamarin Android can't get scheduler (#1008)
+  * Autofac job factory registration fails (#1011)
+
+
+## Release 3.2.2, Oct 19 2020
+
+This release addresses regression in scoped job resolution which was introduced by job factory refactoring done in 3.2.1.
+
+* FIXES
+
+  * Fix scoped job resolution (#998)
+
+## Release 3.2.1, Oct 18 2020
+
+This is a maintenance release containing mostly bug fixes.
+
+MS dependency injection job factory configuration was unified and you can now configure relevant options
+like whether to create a separate scope with using just the UseMicrosoftDependencyInjectionJobFactory and its callback.
+Now scoped jobs also get their properties set from job data map.
+
+Pre-configuring Quartz options from appsettings.json with services.Configure<QuartzOptions>(Configuration.GetSection("Quartz"));
+now also works as expected.
+
+* FIXES
+
+  * Make QuartzOptions Triggers and JobDetails public (#981)
+  * Fix configuration system injection for dictionary/quartz.jobStore.misfireThreshold in DI (#983)
+  * XMLSchedulingDataProcessor can cause IOException due to file locking (#993)
+
+* IMPROVEMENTS
+
+  * Unify MS dependency injection job factory logic and configuration (#995)
+  * Improve job dispatch performance to reduce latency before hitting Execute (RAMJobStore) (#996)
+
+## Release 3.2.0, Oct 1 2020
+
+This is a release that focuses on restructuring some packages that warrants for a minor version number increment.
+
+Now Quartz no longer has hard dependency on Microsoft.Data.SqlClient, you need to add that dependency to your project
+if you are using Microsoft SQL Server as backing store for your project. Now requirement is in line with other providers/drivers.
+
+There's also important fix for SQL Server where varying text parameter sizes caused query plan pollution.
+
+* BREAKING CHANGES
+
+    * Remove dependency on Microsoft.Data.SqlClient (#912)
+    * LogContext moved from Quartz namespace to Quartz.Logging namespace (#915)
+    * For Full Framework, System.Data.SqlClient is again the default provider, Microsoft.Data can be used via provider MicrosoftDataSqlClient (#916)
+    * `QuartzSchedlingOptions` was renamed to `SchedulingOptions`
+
+* FIXES
+
+    * Revert change in 3.1: CronExpression/cron trigger throwing NotImplementedException when calculating final fire time (#905)
+    * Use 2.1 as the minimum version for the .NET Platform Extensions (#923)
+    * ServiceCollection.AddQuartz() should register default ITypeLoadHelper if none supplied (#924)
+    * SqlServer AdoJobStore SqlParameter without text size generates pressure on server (#939)
+    * DbProvider initialization logic should also read quartz.config (#951)
+    * LoggingJobHistoryPlugin and LoggingTriggerHistoryPlugin names are null with IoC configuration (#926)
+    * Improve options pattern to allow better custom configuration story (#955)
+
+* NEW FEATURE
+
+    * Introduce separate Quartz.Extensions.Hosting (#911)
+    * You can now schedule job and trigger in MS DI integration with single .ScheduleJob call (#943)
+    * Support adding calendars to MS DI via AddCalendar<T> (#945)
+
+## Release 3.1.0, Jul 24 2020
+
+This release concentrates on performance and bringing support to de facto Microsoft libraries like dependency injection and ASP.NET Core hosting.
+A big change is that now SQL queries use parametrized scheduler name, which allows database server to reuse query plans and use indexes more optimally.
+This will help especially clusters which have large number of nodes. The SQL server indexes were also revisited and their amount reduced by using smarter covering indexes.
+
+There is also a very important bug fix present for lock handling on retries. There was a possibility for a deadlock in database lock handling in some situations.
+
+* BREAKING CHANGES
+
+    * minimum supported .NET Full Framework is now 4.6.1
+    * changed SQL commands format in `Quartz.Impl.AdoJobStore.JobStoreSupport` (see also [#818](https://github.com/quartznet/quartznet/pull/818)). Affected are only schedulers that use customized configurations of SQL commands in `Quartz.Impl.AdoJobStore.JobStoreSupport`, e.g. `SelectWithLockSQL`. Migration example:
+```xml
+<!-- Quartz <=3.0.7 -->
+<item key="quartz.jobStore.selectWithLockSQL">SELECT * FROM {0}LOCKS WITH (UPDLOCK,ROWLOCK) WHERE SCHED_NAME = {1} AND LOCK_NAME = @lockName</item>
+<!-- Quartz >=3.1.0 -->
+<item key="quartz.jobStore.selectWithLockSQL">SELECT * FROM {0}LOCKS WITH (UPDLOCK,ROWLOCK) WHERE SCHED_NAME = @schedulerName AND LOCK_NAME = @lockName</item>
+```
+
+* NEW FEATURE
+
+    * Microsoft DI integration via package Quartz.Extensions.DependencyInjection (also allows bridging to Microsoft Logging)
+    * DI configuration now supports adding scheduler, job and trigger listeners (#877)
+    * DI configuration now processes appsettings.json section "Quartz" looking for key value pairs (#877)
+    * Add diagnostics source and OpenTelemetry support (#901)
+    * Use Microsoft.Data.SqlClient as SQL Server connection library (#839)
+    * ASP.NET Core / Hosting integration and health checks via revisited NuGet package Quartz.AspNetCore (thank you zlzforever for contributing the work)
+    * Introduced a config parameter `ClusterCheckinMisfireThreshold` (#692)
+    * Giving meaningful names to examples folders (#701)
+    * Added search patterns/sub directory search to directory scanner job (#411, #708)
+    * Fluent interface for scheduler configuration (#791)
+    * Support every nth week in cron expression (#790)
+    * Enable SQLite job store provider for NetStandard (#802)
+    * Add configurable params for StdRowLockSemaphore for Failure obtaining db row lock
+    * SchedName added to queries as sql parameter (#818)
+    * Server, example and test projects upgraded to user .NET Core 3.1
+    * Nullable reference type annotations have been enabled
+    * Symbols are now provided as a separate NuGet symbol package (snupkg)
+    * SQL Server indexes have been fine-tuned, redundancies were removed and you can follow the current scripts to update to latest version of them
+    * Upgrade MySqlConnector to 1.0 (namespace has changed) (#890)
+    * Support Microsoft.Extensions.Logging.Abstractions (#756)
+    * Support Microsoft.Data.SQLite with full framework (#893)
+    * Support custom calendar JSON serialization (#697)
+    * DI configuration now supports adding scheduler, job and trigger listeners (#877)
+    * DI configuration now processes appsettings.json section "Quartz" looking for key value pairs (#877)
+    * Use Microsoft.Data.SqlClient as SQL Server connection library (#839)
+
+* FIXES
+
+    * Allow binary serialization for DirectoryScanJob data (#658)
+    * LibLog - Fixed NLog + Log4net callsite. Added support for NLog structured logging. Optimized Log4net-logger (#705)
+    * Upgrade LibLog to latest version (#749)
+    * RAMJobStore performance improvements (#718, #719, #720)
+    * General performance improvements (#725, #723, #727)
+    * GetTimeBefore() and GetFinalFireTime() should throw NotImplementedException instead of returning null (#731)
+    * Switch to official TimeZoneConverter NuGet package (#739)
+    * Remove invalid TimeSpanParseRule.Days (#782)
+    * Update tables_sqlServer.sql to follow current SQL syntax and structures (#787)
+    * Fix China Standard Time mapping in TimeZoneUtil.cs (#765)
+    * Release BLOCKED triggers in ReleaseAcquiredTrigger (#741 #800)
+    * DailyTimeIntervalTrigger failed to set endingDailyAfterCount = 1
+    * CronTrigger: cover all valid misfire policies, and provide a sensible default and logging when seeing an invalid one
+    * Remove internal dependencies from examples (#742)
+    * Properly assign MaxConcurrency in CreateVolatileScheduler (#726)
+    * Fix potential scheduler deadlock caused by changed lock request id inside ExecuteInNonManagedTXLock (#794)
+    * Ensure NuGet.exe is part of produced zip to ensure build works (#881)
+    * JobDataMap with enum values persisted as JSON can now be set back to job members via PropertySettingJobFactory (#770)
+    * Ensure GetScheduleBuilder for triggers respects IgnoreMisfirePolicy (#750)
+    * Remove cron expression validation from XML schema and rely on CronExpression itself (#729)
+
+
+## Release 3.1.0 beta 3, Jul 21 2020
+
+* NEW FEATURES
+
+    * Upgrade MySqlConnector to 1.0 (namespace has changed) (#890)
+    * Support Microsoft.Extensions.Logging.Abstractions (#756)
+    * Support Microsoft.Data.SQLite with full framework (#893)
+    * Support custom calendar JSON serialization (#697)
+
+* FIXES
+
+    * Remove internal dependencies from examples (#742)
+    * Properly assign MaxConcurrency in CreateVolatileScheduler (#726)
+
+
+## Release 3.1.0 beta 2, Jul 14 2020
+
+On the road for 3.1 release, also note beta 1 remarks.
+
+* NEW FEATURES
+
+    * DI configuration now supports adding scheduler, job and trigger listeners (#877)
+    * DI configuration now processes appsettings.json section "Quartz" looking for key value pairs (#877)
+    * Use Microsoft.Data.SqlClient as SQL Server connection library (#839)
+
+* FIXES
+
+    * Fix potential scheduler deadlock caused by changed lock request id inside ExecuteInNonManagedTXLock (#794)
+    * Ensure NuGet.exe is part of produced zip to ensure build works (#881)
+    * JobDataMap with enum values persisted as JSON can now be set back to job members via PropertySettingJobFactory (#770)
+    * Ensure GetScheduleBuilder for triggers respects IgnoreMisfirePolicy (#750)
+    * Remove cron expression validation from XML schema and rely on CronExpression itself (#729)
+
+## Release 3.1.0 beta 1, Jul 8 2020
+
+This release concentrates on performance and bringing support to de facto Microsoft libraries like dependency injection and ASP.NET Core hosting.
+A big change is that now SQL queries use parametrized scheduler name, which allows database server to reuse query plans and use indexes more optimally.
+This will help especially clusters which have large number of nodes. The SQL server indexes were also revisited and their amount reduced by using smarter covering indexes.
+
+There are also some minor bug fixes present.
+
+* BREAKING CHANGES
+
+     * minimum supported .NET Full Framework is now 4.6.1
+
+* NEW FEATURE
+
+    * Microsoft DI integration via package Quartz.Extensions.DependencyInjection (also allows briding to Microsoft Logging)
+    * ASP.NET Core / Hosting integration and health checks via revisited NuGet package Quartz.AspNetCore (thank you zlzforever for contributing the work)
+    * Introduced a config parameter `ClusterCheckinMisfireThreshold` (#692)
+    * Giving meaningful names to examples folders (#701)
+    * Added search patterns/sub directory search to directoty scanner job (#411, #708)
+    * Fluent interface for scheduler configuration (#791)
+    * Support every nth week in cron expression (#790)
+    * Enable SQLite job store provider for NetStandard (#802)
+    * Add configurable params for StdRowLockSemaphore for Failure obtaining db row lock
+    * SchedName added to queries as sql paramteter (#818)
+    * Server, example and test projects upgraded to user .NET Core 3.1
+    * Nullable reference type annotations have been enabled
+    * Symbols are now provided as a separate NuGet symbol package (snupkg)
+    * SQL Server indexes have been fine-tuned, redudancies were removed and you can follow the current scripts to update to latest version of them
+
+* FIXES
+
+    * Allow binary serialization for DirectoryScanJob data (#658)
+    * LibLog - Fixed NLog + Log4net callsite. Added support for NLog structured logging. Optimized Log4net-logger (#705)
+    * Upgrade LibLog to latest version (#749)
+    * RAMJobStore performance improvements (#718, #719, #720)
+    * General performance improvements (#725, #723, #727)
+    * GetTimeBefore() and GetFinalFireTime() should throw NotImplementedException instead of returning null (#731)
+    * Switch to official TimeZoneConverter NuGet package (#739)
+    * Remove invalid TimeSpanParseRule.Days (#782)
+    * Update tables_sqlServer.sql to follow current SQL syntax and structures (#787)
+    * Fix China Standard Time mapping in TimeZoneUtil.cs (#765)
+    * Release BLOCKED triggers in ReleaseAcquiredTrigger (#741 #800)
+    * DailyTimeIntervalTrigger failed to set endingDailyAfterCount = 1
+    * CronTrigger: cover all valid misfire policies, and provide a sensible default and logging when seeing an invalid one
+
+
 ## Release 3.0.7, Oct 7 2018
 
-This release brings .NET Core 2.1 version of example server and adds new plugin 
+This release brings .NET Core 2.1 version of example server and adds new plugin
 Quartz.Plugins.TimeZoneConverter which allows usage of TimeZoneConverter library
 (https://github.com/mj1856/TimeZoneConverter) to get consistent time zone id parsing between
 Linux and Windows.
@@ -14,15 +704,15 @@ There are also some bug fixes related to AdoJobStore.
 * NEW FEATURE
 
     * Add .NET Core 2.1 version of example server (#682)
-	* New plugin Quartz.Plugins.TimeZoneConverter which allows usage of TimeZoneConverter library (#647)
+    * New plugin Quartz.Plugins.TimeZoneConverter which allows usage of TimeZoneConverter library (#647)
 
 * FIXES
 
     * Added transient codes from EF into new JobStore (#681)
-	* Parametrized queries produced by ReplaceTablePrefix should be cached (#651)
-	* Use TypeNameHandling.Auto for JsonObjectSerializer (#621)
-	* Fix a race condition that could cause duplicate trigger firings (#690)
-	* ISchedulerListener.JobScheduled not called when scheduling multiple jobs (ScheduleJobs) (#678)
+    * Parametrized queries produced by ReplaceTablePrefix should be cached (#651)
+    * Use TypeNameHandling.Auto for JsonObjectSerializer (#621)
+    * Fix a race condition that could cause duplicate trigger firings (#690)
+    * ISchedulerListener.JobScheduled not called when scheduling multiple jobs (ScheduleJobs) (#678)
 
 
 ## Release 3.0.6, Jul 6 2018
@@ -57,9 +747,9 @@ This release fixes couple bugs and adds support for .NET Core version of Oracle'
 
 * FIXES
 
-	* trigger loop encountered using DailyTimeIntervalTrigger across DST start boundary (#610)
-	* Missing ConfigureAwait(false) in some parts of code (#618)
-	
+    * trigger loop encountered using DailyTimeIntervalTrigger across DST start boundary (#610)
+    * Missing ConfigureAwait(false) in some parts of code (#618)
+
 
 ## Release 3.0.4, Mar 4 2018
 
@@ -68,28 +758,28 @@ its CancellationTokenSource with calls it makes. Everyone using 3.x is advised t
 
 * FIXES
 
-	* Memory leak caused by CancellationTokenSource sharing (#600)
-	* tables_oracle.sql should use NUMBER(19) instead of NUMBER(13) for long properties (#598)
+    * Memory leak caused by CancellationTokenSource sharing (#600)
+    * tables_oracle.sql should use NUMBER(19) instead of NUMBER(13) for long properties (#598)
 
 
 ## Release 3.0.3, Feb 24 2018
 
 * FIXES
 
-	* XML scheduling no longer requires write access to source XML file (#591)
-	* Improve listener error handling (#589)
-	* SQL command parameters are not defined in 'IsTriggerStillPresent' method (#579)
-	* Source distribution couldn't be built with build.cmd/.sh when no .git directory present (#596)
+    * XML scheduling no longer requires write access to source XML file (#591)
+    * Improve listener error handling (#589)
+    * SQL command parameters are not defined in 'IsTriggerStillPresent' method (#579)
+    * Source distribution couldn't be built with build.cmd/.sh when no .git directory present (#596)
     * Currently executing jobs cannot be retrieved via remoting (#580)
-	
-	
+
+
 ## Release 3.0.2, Jan 25 2018
 
 This is a minor fix release that fixes single issue that still prevented full usage of remoting.
 
 * FIXES
 
-	* Mark ReadOnlyCompatibleHashSet as serializable (#576)
+    * Mark HashSet as serializable (#576)
 
 
 ## Release 3.0.1, Jan 21 2018
@@ -101,8 +791,8 @@ through .NET Remoting infrastructure. Now zip packing is also back and includes 
 * FIXES
 
     * Create zip package as part of release, including Quartz.Server (#572)
-	* A specific CronExpression fails with "Input string was not in a correct format." (#568)
-	* Cannot use remoting due to Task and CancellationToken signatures (#571)
+    * A specific CronExpression fails with "Input string was not in a correct format." (#568)
+    * Cannot use remoting due to Task and CancellationToken signatures (#571)
 
 
 ## Release 3.0, Dec 30 2017
@@ -120,8 +810,8 @@ See 3.x releases for full list.
     * returned .NET Framework 4.5.2 compatibility to better support library consumers like NServiceBus and MassTransit
     * netstandard 2.0 is now minimum for .NET Core
     * support for Microsoft.Data.Sqlite via provider name SQLite-Microsoft, the old provider SQLite also still works
-	* Firebird is supported in .NET Core
-	* Added preliminary support for SQL Server Memory-Optimized tables and Quartz.Impl.AdoJobStore.UpdateLockRowSemaphoreMOT
+    * Firebird is supported in .NET Core
+    * Added preliminary support for SQL Server Memory-Optimized tables and Quartz.Impl.AdoJobStore.UpdateLockRowSemaphoreMOT
 
 * BREAKING CHANGES
 
@@ -536,10 +1226,10 @@ This release contains some bug fixes and some compile time breaking changes.
 
     * DailyTimeIntervalTriggerPersistenceDelegate does not store weekdays in correct format
     * DisallowConcurrentExecution decorated triggers not being updated after TriggerCompleted
-	* DailyTimeIntervalTrigger does not work as expected
+    * DailyTimeIntervalTrigger does not work as expected
 
 * Improvement
-	* ADO.NET job store: force UTC ticks when storing datetimes
+    * ADO.NET job store: force UTC ticks when storing datetimes
 
 # Release 2.0 beta 1, October 2, 2011
 
@@ -669,9 +1359,9 @@ This release contains some bug fixes and some compile time breaking changes.
     * [QRTZNET-114] - Express intervals and durations using TimeSpan instead of ints and longs
 
 * Breaking changes:
-	* Public API has changed with the introduction of TimeSpan usage,
-	  changes should show only as compile time errors and should be easily
-	  fixable.
+    * Public API has changed with the introduction of TimeSpan usage,
+      changes should show only as compile time errors and should be easily
+      fixable.
 
 ## Release 1.0 RC 1, July 28, 2008
 

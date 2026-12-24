@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Quartz.NET ASP.NET Core integration; $(Description)</Description>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Quartz</RootNamespace>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <Authors>Lewis Zou, Marko Lahma, Quartz.NET</Authors>
+    <PackageReadmeFile>aspnet-core-integration.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../docs/documentation/quartz-4.x/packages/aspnet-core-integration.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Quartz.HttpClient\Quartz.HttpClient.csproj" />
+  </ItemGroup>
+
+</Project>

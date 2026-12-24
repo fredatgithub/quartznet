@@ -11,7 +11,22 @@ Please start a discussion on the [core repo issue tracker](https://github.com/qu
 
 ## Building
 
-Run `build.cmd` or `build.sh` from the command line. This builds and runs tests.
+Run `build.cmd` or `build.sh` from the command line. 
+
+## Testing
+
+Integration tests provision their database dependencies through Testcontainers for .NET.
+
+* Ensure your Docker daemon is running
+* Run the build command with flags: `.\build.cmd Compile UnitTest IntegrationTest`
+
+This builds and runs tests like the CI server does.
+
+## Documentation
+
+The documentation website is built and published from this **`main`** branch. All versioned docs live under `docs/documentation/` (for example `docs/documentation/quartz-3.x/` for the current stable line and `docs/documentation/quartz-4.x/` for the next release). Edit the docs here; the `3.x` maintenance branch no longer carries the docs site.
+
+The published Quartz 3.x package pages under `docs/documentation/quartz-3.x/packages/` are mirrored, in compact NuGet-rendered form, by the per-package `src/<Project>/README.md` files on the `3.x` branch (which are packed into the NuGet packages). When you change one, update the other in a companion PR so the published page and the shipped package README stay consistent.
 
 ## Bugs and feature requests?
 
@@ -23,15 +38,17 @@ https://gitter.im/quartznet/quartznet and https://groups.google.com/forum/#!foru
 
 ## Filing issues
 
-The best way to get your bug fixed is to be as detailed as you can be about the problem.
-Providing a minimal project with steps to reproduce the problem is ideal.
-Here are questions you can answer before you file a bug to make sure you're not missing any important information.
+Use the issue forms at https://github.com/quartznet/quartznet/issues/new/choose. Each form prompts
+for the information we need to investigate, so please fill in every required field.
 
-1. Did you read the [documentation](https://www.quartz-scheduler.net/documentation/index.html)?
-2. Did you include the snippet of broken code in the issue?
-3. What are the *EXACT* steps to reproduce this problem (including source/destination types, mapping configuration and execution)?
+The fastest path to a fix is a minimal, runnable reproduction in a public GitHub repo we can clone —
+isolated repros get triaged first. If your issue is a usage question, please use
+[Discussions](https://github.com/quartznet/quartznet/discussions) or the
+[`[quartz.net]` tag on Stack Overflow](https://stackoverflow.com/questions/tagged/quartz.net) instead.
 
-GitHub supports [markdown](http://github.github.com/github-flavored-markdown/), so when filing bugs make sure you check the formatting before clicking submit.
+Believe you have found a security vulnerability? Do **not** open a public issue. Use
+[Security Advisories](https://github.com/quartznet/quartznet/security/advisories/new); see
+[`SECURITY.md`](.github/SECURITY.md) for details.
 
 ## Contributing code and content
 

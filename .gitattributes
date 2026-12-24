@@ -25,3 +25,16 @@
 *.sh      eol=lf
 *.conf    eol=lf
 dotnet-test-nunit eol=lf
+
+# patch-package patch files must stay LF so they apply on all platforms
+*.patch   eol=lf
+
+*.verified.txt text eol=lf working-tree-encoding=UTF-8
+*.verified.xml text eol=lf working-tree-encoding=UTF-8
+*.verified.json text eol=lf working-tree-encoding=UTF-8
+
+# Squad: union merge for append-only team state files
+.squad/decisions.md merge=union
+.squad/agents/*/history.md merge=union
+.squad/log/** merge=union
+.squad/orchestration-log/** merge=union

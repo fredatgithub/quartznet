@@ -1,23 +1,30 @@
-﻿using System.Threading.Tasks;
-
-using NUnit.Framework;
-
-using Quartz.Impl;
+﻿using Quartz.Impl;
 using Quartz.Impl.AdoJobStore;
-using Quartz.Impl.AdoJobStore.Common;
 using Quartz.Job;
 using Quartz.Simpl;
-using Quartz.Util;
+using Quartz.Tests.Integration.TestHelpers;
+using Quartz.Tests.Integration.Utils;
 
-namespace Quartz.Tests.Integration
+namespace Quartz.Tests.Integration;
+
+[TestFixture(TestConstants.DefaultSqlServerProvider, Category = "db-sqlserver")]
+[TestFixture(TestConstants.PostgresProvider, Category = "db-postgres")]
+[NonParallelizable]
+public class JobDataMapStorageTest : IntegrationTest
 {
-    [TestFixture]
-    public class JobDataMapStorageTest : IntegrationTest
+    private readonly string provider;
+
+    public JobDataMapStorageTest(string provider)
     {
-        [Test]
-        public async Task TestJobDataMapDirtyFlag()
+        this.provider = provider;
+    }
+
+    [Test]
+    public async Task TestJobDataMapDirtyFlag()
+    {
+        IScheduler scheduler = await CreateScheduler("testBasicStorageFunctions");
+        try
         {
-            IScheduler scheduler = await CreateScheduler("testBasicStorageFunctions");
             await scheduler.Clear();
 
             IJobDetail jobDetail = JobBuilder.Create<NoOpJob>()
@@ -41,24 +48,29 @@ namespace Quartz.Tests.Integration
             JobDataMap storedTriggerMap = storedTrigger.JobDataMap;
             Assert.That(storedTriggerMap.Dirty, Is.False);
         }
-
-        private Task<IScheduler> CreateScheduler(string name)
+        finally
         {
-            DBConnectionManager.Instance.AddConnectionProvider("default", new DbProvider(TestConstants.DefaultSqlServerProvider, TestConstants.SqlServerConnectionString));
-
-            var serializer = new JsonObjectSerializer();
-            serializer.Initialize();
-            var jobStore = new JobStoreTX
-            {
-                DataSource = "default",
-                TablePrefix = "QRTZ_",
-                InstanceId = "AUTO",
-                DriverDelegateType = typeof(SqlServerDelegate).AssemblyQualifiedName,
-                ObjectSerializer = serializer
-            };
-
-            DirectSchedulerFactory.Instance.CreateScheduler(name + "Scheduler", "AUTO", new DefaultThreadPool(), jobStore);
-            return SchedulerRepository.Instance.Lookup(name + "Scheduler");
+            await scheduler.Shutdown(false);
         }
+    }
+
+    private async ValueTask<IScheduler> CreateScheduler(string name)
+    {
+        DatabaseHelper.RegisterDatabaseSettingsForProvider(provider, out var driverDelegateType, out string dataSourceName);
+
+        var serializer = new NewtonsoftJsonObjectSerializer();
+        serializer.Initialize();
+        var jobStore = new JobStoreTX
+        {
+            DataSource = dataSourceName,
+            TablePrefix = "QRTZ_",
+            InstanceId = "AUTO",
+            DriverDelegateType = driverDelegateType,
+            ObjectSerializer = serializer
+        };
+
+        string schedulerName = SchedulerHelper.GetSchedulerName(provider, name);
+        await DirectSchedulerFactory.Instance.CreateScheduler(schedulerName, "AUTO", new DefaultThreadPool(), jobStore);
+        return SchedulerRepository.Instance.Lookup(schedulerName);
     }
 }

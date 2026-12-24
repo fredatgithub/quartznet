@@ -19,151 +19,161 @@
 
 #endregion
 
-using System;
-using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 
-using Quartz.Logging;
+using Quartz.Diagnostics;
 
-namespace Quartz.Impl.AdoJobStore
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
+
+namespace Quartz.Impl.AdoJobStore;
+
+/// <summary>
+/// Internal in-memory lock handler for providing thread/resource locking in
+/// order to protect resources from being altered by multiple threads at the
+/// same time.
+/// </summary>
+/// <author>James House</author>
+/// <author>Marko Lahma (.NET)</author>
+internal sealed class SimpleSemaphore : ISemaphore
 {
-    /// <summary>
-    /// Internal in-memory lock handler for providing thread/resource locking in
-    /// order to protect resources from being altered by multiple threads at the
-    /// same time.
-    /// </summary>
-    /// <author>James House</author>
-    /// <author>Marko Lahma (.NET)</author>
-    public class SimpleSemaphore : ISemaphore
+    private readonly ResourceLock triggerLock = new();
+    private readonly ResourceLock stateLock = new();
+
+    private readonly ILogger<SimpleSemaphore> logger;
+
+    public SimpleSemaphore()
     {
-        private readonly object syncRoot = new object();
-        private readonly Dictionary<Guid, HashSet<string>> threadLocks = new Dictionary<Guid, HashSet<string>>();
+        logger = LogProvider.CreateLogger<SimpleSemaphore>();
+    }
 
-        private readonly ILog log;
-        private readonly HashSet<string> locks = new HashSet<string>();
+    /// <summary>
+    /// Grants a lock on the identified resource to the calling thread (blocking
+    /// until it is available).
+    /// </summary>
+    /// <returns>True if the lock was obtained.</returns>
+    public async ValueTask<bool> ObtainLock(
+        Guid requestorId,
+        ConnectionAndTransactionHolder? conn,
+        string lockName,
+        CancellationToken cancellationToken = default)
+    {
+        var isDebugEnabled = logger.IsEnabled(LogLevel.Debug);
 
-        public SimpleSemaphore()
+        if (isDebugEnabled)
         {
-            log = LogProvider.GetLogger(GetType());
+            logger.LogDebug("Lock '{LockName}' is desired by: {RequestorId}", lockName, requestorId);
         }
 
-        /// <summary>
-        /// Grants a lock on the identified resource to the calling thread (blocking
-        /// until it is available).
-        /// </summary>
-        /// <returns>True if the lock was obtained.</returns>
-        public virtual Task<bool> ObtainLock(
-            Guid requestorId, 
-            ConnectionAndTransactionHolder conn, 
-            string lockName,
-            CancellationToken cancellationToken = default)
+        var gotLock = false;
+        var lockHandle = GetLock(lockName);
+        if (!lockHandle.IsLockOwner(requestorId))
         {
-            if (log.IsDebugEnabled())
+            if (isDebugEnabled)
             {
-                log.Debug($"Lock '{lockName}' is desired by: {requestorId}");
+                logger.LogDebug("Lock '{LockName}' is being obtained: {RequestorId}", lockName, requestorId);
             }
 
-            lock (syncRoot)
+            try
             {
-                if (!IsLockOwner(requestorId, lockName))
-                {
-                    if (log.IsDebugEnabled())
-                    {
-                        log.Debug($"Lock '{lockName}' is being obtained: {requestorId}");
-                    }
-
-                    while (locks.Contains(lockName))
-                    {
-                        try
-                        {
-                            Monitor.Wait(syncRoot);
-                        }
-                        catch (ThreadInterruptedException)
-                        {
-                            if (log.IsDebugEnabled())
-                            {
-                                log.Debug($"Lock '{lockName}' was not obtained by: {requestorId}");
-                            }
-                        }
-                    }
-
-                    if (!threadLocks.TryGetValue(requestorId, out var requestorLocks))
-                    {
-                        requestorLocks = new HashSet<string>();
-                        threadLocks[requestorId] = requestorLocks;
-                    }
-                    requestorLocks.Add(lockName);
-                    locks.Add(lockName);
-
-                    if (log.IsDebugEnabled())
-                    {
-                        log.Debug($"Lock '{lockName}' given to: {requestorId}");
-                    }
-                }
-                else if (log.IsDebugEnabled())
-                {
-                    log.DebugException($"Lock '{lockName}' already owned by: {requestorId} -- but not owner!", new Exception("stack-trace of wrongful returner"));
-                }
-
-                return Task.FromResult(true);
+                await lockHandle.Acquire(requestorId, cancellationToken).ConfigureAwait(false);
+                gotLock = true;
             }
-        }
-
-        /// <summary> Release the lock on the identified resource if it is held by the calling
-        /// thread.
-        /// </summary>
-        public virtual Task ReleaseLock(
-            Guid requestorId, 
-            string lockName,
-            CancellationToken cancellationToken = default)
-        {
-            lock (syncRoot)
+            catch (OperationCanceledException)
             {
-                if (IsLockOwner(requestorId, lockName))
+                if (isDebugEnabled)
                 {
-                    if (threadLocks.TryGetValue(requestorId, out var requestorLocks))
-                    {
-                        requestorLocks.Remove(lockName);
-                        if (requestorLocks.Count == 0)
-                        {
-                            threadLocks.Remove(requestorId);
-                        }
-                    }
-                    locks.Remove(lockName);
-
-                    if (log.IsDebugEnabled())
-                    {
-                        log.Debug($"Lock '{lockName}' returned by: {requestorId}");
-                    }
-
-                    Monitor.PulseAll(syncRoot);
-                }
-                else if (log.IsWarnEnabled())
-                {
-                    log.WarnException($"Lock '{lockName}' attempt to return by: {requestorId} -- but not owner!", new Exception("stack-trace of wrongful returner"));
+                    logger.LogDebug("Lock '{LockName}' was not obtained by: {RequestorId}", lockName, requestorId);
                 }
             }
-            return TaskUtil.CompletedTask;
-        }
 
-        /// <summary>
-        /// Determine whether the calling thread owns a lock on the identified
-        /// resource.
-        /// </summary>
-        private bool IsLockOwner(Guid requestorId, string lockName)
+            if (isDebugEnabled)
+            {
+                logger.LogDebug("Lock '{LockName}' given to: {RequestorId}", lockName, requestorId);
+            }
+        }
+        else if (isDebugEnabled)
         {
-            return threadLocks.TryGetValue(requestorId, out var requestorLocks) && requestorLocks.Contains(lockName);
+            logger.LogDebug("Lock '{LockName}' already owned by: {RequestorId} -- but not owner!", lockName, requestorId);
+            logger.LogDebug("stack-trace of wrongful returner: {StackTrace}", Environment.StackTrace);
         }
 
-        /// <summary>
-        /// Whether this Semaphore implementation requires a database connection for
-        /// its lock management operations.
-        /// </summary>
-        /// <value></value>
-        /// <seealso cref="IsLockOwner"/>
-        /// <seealso cref="ObtainLock"/>
-        /// <seealso cref="ReleaseLock"/>
-        public bool RequiresConnection => false;
+        return gotLock;
+    }
+
+    /// <summary> Release the lock on the identified resource if it is held by the calling
+    /// thread.
+    /// </summary>
+    public ValueTask ReleaseLock(
+        Guid requestorId,
+        string lockName,
+        CancellationToken cancellationToken = default)
+    {
+        var lockHandle = GetLock(lockName);
+        if (lockHandle.IsLockOwner(requestorId))
+        {
+            lockHandle.Release();
+
+            if (logger.IsEnabled(LogLevel.Debug))
+            {
+                logger.LogDebug("Lock '{LockName}' returned by: {RequestorId}", lockName, requestorId);
+            }
+        }
+        else if (logger.IsEnabled(LogLevel.Warning))
+        {
+            logger.LogWarning("Lock '{LockName}' attempt to return by: {RequestorId} -- but not owner!", lockName, requestorId);
+            logger.LogWarning("stack-trace of wrongful returner: {Stacktrace}", Environment.StackTrace);
+        }
+
+        return default;
+    }
+
+    /// <summary>
+    /// Whether this Semaphore implementation requires a database connection for
+    /// its lock management operations.
+    /// </summary>
+    /// <value></value>
+    /// <seealso cref="ObtainLock"/>
+    /// <seealso cref="ReleaseLock"/>
+    public bool RequiresConnection => false;
+
+    private ResourceLock GetLock(string lockName)
+    {
+        if (string.Equals(lockName, JobStoreSupport.LockTriggerAccess, StringComparison.Ordinal))
+        {
+            return triggerLock;
+        }
+
+        if (string.Equals(lockName, JobStoreSupport.LockStateAccess, StringComparison.Ordinal))
+        {
+            return stateLock;
+        }
+
+        Throw.NotSupportedException();
+        return null!;
+    }
+
+    private sealed class ResourceLock
+    {
+        private readonly SemaphoreSlim semaphore = new(1, 1);
+        private Guid? owner;
+
+        public bool IsLockOwner(Guid requestorId)
+        {
+            var temp = owner;
+            return temp is not null && temp.Value == requestorId;
+
+        }
+
+        public async ValueTask Acquire(Guid requestorId, CancellationToken cancellationToken)
+        {
+            await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            owner = requestorId;
+        }
+
+        public void Release()
+        {
+            owner = null;
+            semaphore.Release();
+        }
     }
 }

@@ -19,167 +19,173 @@
 
 #endregion
 
-using System;
-using System.Collections.Generic;
-
 using Quartz.Spi;
 
-namespace Quartz
+namespace Quartz;
+
+/// <summary>
+/// Convenience and utility methods for simplifying the construction and
+/// configuration of <see cref="ITrigger" />s and DateTimeOffsetOffsets.
+/// </summary>
+/// <seealso cref="ICronTrigger" />
+/// <seealso cref="ISimpleTrigger" />
+/// <author>James House</author>
+/// <author>Marko Lahma (.NET)</author>
+public static class TriggerUtils
 {
     /// <summary>
-    /// Convenience and utility methods for simplifying the construction and
-    /// configuration of <see cref="ITrigger" />s and DateTimeOffsetOffsets.
+    /// Returns a list of Dates that are the next fire times of a
+    /// <see cref="ITrigger" />.
+    /// The input trigger will be cloned before any work is done, so you need
+    /// not worry about its state being altered by this method.
     /// </summary>
-    /// <seealso cref="ICronTrigger" />
-    /// <seealso cref="ISimpleTrigger" />
-    /// <author>James House</author>
-    /// <author>Marko Lahma (.NET)</author>
-    public static class TriggerUtils
+    /// <param name="trigger">The trigger upon which to do the work</param>
+    /// <param name="calendar">The calendar to apply to the trigger's schedule</param>
+    /// <param name="numTimes">The number of next fire times to produce</param>
+    public static IReadOnlyList<DateTimeOffset> ComputeFireTimes(IOperableTrigger trigger, ICalendar? calendar, int numTimes)
     {
-        /// <summary>
-        /// Returns a list of Dates that are the next fire times of a
-        /// <see cref="ITrigger" />.
-        /// The input trigger will be cloned before any work is done, so you need
-        /// not worry about its state being altered by this method.
-        /// </summary>
-        /// <param name="trigg">The trigger upon which to do the work</param>
-        /// <param name="cal">The calendar to apply to the trigger's schedule</param>
-        /// <param name="numTimes">The number of next fire times to produce</param>
-        public static IReadOnlyList<DateTimeOffset> ComputeFireTimes(IOperableTrigger trigg, ICalendar cal, int numTimes)
+        List<DateTimeOffset> lst = new List<DateTimeOffset>();
+
+        IOperableTrigger t = (IOperableTrigger) trigger.Clone();
+
+        if (t.GetNextFireTimeUtc() is null || !t.GetNextFireTimeUtc().HasValue)
         {
-            List<DateTimeOffset> lst = new List<DateTimeOffset>();
-
-            IOperableTrigger t = (IOperableTrigger) trigg.Clone();
-
-            if (t.GetNextFireTimeUtc() == null || !t.GetNextFireTimeUtc().HasValue)
-            {
-                t.ComputeFirstFireTimeUtc(cal);
-            }
-
-            for (int i = 0; i < numTimes; i++)
-            {
-                DateTimeOffset? d = t.GetNextFireTimeUtc();
-                if (d.HasValue)
-                {
-                    lst.Add(d.Value);
-                    t.Triggered(cal);
-                }
-                else
-                {
-                    break;
-                }
-            }
-
-            return lst.AsReadOnly();
+            t.ComputeFirstFireTimeUtc(calendar);
         }
 
-        /// <summary>
-        /// Compute the <see cref="DateTimeOffset" /> that is 1 second after the Nth firing of
-        /// the given <see cref="ITrigger" />, taking the trigger's associated
-        /// <see cref="ICalendar" /> into consideration.
-        /// </summary>
-        /// <remarks>
-        /// The input trigger will be cloned before any work is done, so you need
-        /// not worry about its state being altered by this method.
-        /// </remarks>
-        /// <param name="trigger">The trigger upon which to do the work</param>
-        /// <param name="calendar">The calendar to apply to the trigger's schedule</param>
-        /// <param name="numberOfTimes">The number of next fire times to produce</param>
-        /// <returns>the computed Date, or null if the trigger (as configured) will not fire that many times</returns>
-        public static DateTimeOffset? ComputeEndTimeToAllowParticularNumberOfFirings(IOperableTrigger trigger, ICalendar calendar, int numberOfTimes)
+        for (int i = 0; i < numTimes; i++)
         {
-            IOperableTrigger t = (IOperableTrigger) trigger.Clone();
-
-            if (t.GetNextFireTimeUtc() == null)
+            DateTimeOffset? d = t.GetNextFireTimeUtc();
+            if (d.HasValue)
             {
-                t.ComputeFirstFireTimeUtc(calendar);
+                lst.Add(d.Value);
+                t.Triggered(calendar);
             }
-
-            int c = 0;
-            DateTimeOffset? endTime = null;
-
-            for (int i = 0; i < numberOfTimes; i++)
+            else
             {
-                DateTimeOffset? d = t.GetNextFireTimeUtc();
-                if (d != null)
-                {
-                    c++;
-                    t.Triggered(calendar);
-                    if (c == numberOfTimes)
-                    {
-                        endTime = d;
-                    }
-                }
-                else
-                {
-                    break;
-                }
+                break;
             }
-
-            if (endTime == null)
-            {
-                return null;
-            }
-
-            endTime = endTime.Value.AddSeconds(1);
-
-            return endTime;
         }
 
+        return lst.AsReadOnly();
+    }
 
-        /// <summary>
-        /// Returns a list of Dates that are the next fire times of a  <see cref="ITrigger" />
-        /// that fall within the given date range. The input trigger will be cloned
-        /// before any work is done, so you need not worry about its state being
-        /// altered by this method.
-        /// <para>
-        /// NOTE: if this is a trigger that has previously fired within the given
-        /// date range, then firings which have already occurred will not be listed
-        /// in the output List.
-        /// </para>
-        /// </summary>
-        /// <param name="trigg">The trigger upon which to do the work</param>
-        /// <param name="cal">The calendar to apply to the trigger's schedule</param>
-        /// <param name="from">The starting date at which to find fire times</param>
-        /// <param name="to">The ending date at which to stop finding fire times</param>
-        public static IReadOnlyList<DateTimeOffset> ComputeFireTimesBetween(IOperableTrigger trigg, ICalendar cal, DateTimeOffset from, DateTimeOffset to)
+    /// <summary>
+    /// Compute the <see cref="DateTimeOffset" /> that is 1 second after the Nth firing of
+    /// the given <see cref="ITrigger" />, taking the trigger's associated
+    /// <see cref="ICalendar" /> into consideration.
+    /// </summary>
+    /// <remarks>
+    /// The input trigger will be cloned before any work is done, so you need
+    /// not worry about its state being altered by this method.
+    /// </remarks>
+    /// <param name="trigger">The trigger upon which to do the work</param>
+    /// <param name="calendar">The calendar to apply to the trigger's schedule</param>
+    /// <param name="numberOfTimes">The number of next fire times to produce</param>
+    /// <returns>the computed Date, or null if the trigger (as configured) will not fire that many times</returns>
+    public static DateTimeOffset? ComputeEndTimeToAllowParticularNumberOfFirings(IOperableTrigger trigger, ICalendar? calendar, int numberOfTimes)
+    {
+        IOperableTrigger t = (IOperableTrigger) trigger.Clone();
+
+        if (t.GetNextFireTimeUtc() is null)
         {
-            List<DateTimeOffset> lst = new List<DateTimeOffset>();
+            t.ComputeFirstFireTimeUtc(calendar);
+        }
 
-            IOperableTrigger t = (IOperableTrigger) trigg.Clone();
+        int c = 0;
+        DateTimeOffset? endTime = null;
 
-            if (t.GetNextFireTimeUtc() == null || !t.GetNextFireTimeUtc().HasValue)
+        for (int i = 0; i < numberOfTimes; i++)
+        {
+            DateTimeOffset? d = t.GetNextFireTimeUtc();
+            if (d is not null)
+            {
+                c++;
+                t.Triggered(calendar);
+                if (c == numberOfTimes)
+                {
+                    endTime = d;
+                }
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (endTime is null)
+        {
+            return null;
+        }
+
+        endTime = endTime.Value.AddSeconds(1);
+
+        return endTime;
+    }
+
+
+    /// <summary>
+    /// Returns a list of Dates that are the next fire times of a  <see cref="ITrigger" />
+    /// that fall within the given date range. The input trigger will be cloned
+    /// before any work is done, so you need not worry about its state being
+    /// altered by this method.
+    /// <para>
+    /// NOTE: if this is a trigger that has previously fired within the given
+    /// date range, then firings which have already occurred will not be listed
+    /// in the output List.
+    /// </para>
+    /// </summary>
+    /// <param name="trigger">The trigger upon which to do the work</param>
+    /// <param name="calendar">The calendar to apply to the trigger's schedule</param>
+    /// <param name="from">The starting date at which to find fire times</param>
+    /// <param name="to">The ending date at which to stop finding fire times</param>
+    public static IReadOnlyList<DateTimeOffset> ComputeFireTimesBetween(IOperableTrigger trigger, ICalendar? calendar, DateTimeOffset from, DateTimeOffset to)
+    {
+        List<DateTimeOffset> lst = new List<DateTimeOffset>();
+
+        IOperableTrigger t = (IOperableTrigger) trigger.Clone();
+
+        if (t.GetNextFireTimeUtc() is null || !t.GetNextFireTimeUtc().HasValue)
+        {
+            // Only preserve the trigger's own StartTimeUtc if it falls within
+            // the query range [from, to]. This ensures fire times stay aligned
+            // with the trigger's configured schedule, while still supporting
+            // arbitrary date range queries where from/to define the window.
+            if (t.StartTimeUtc < from || t.StartTimeUtc > to)
             {
                 t.StartTimeUtc = from;
-                t.EndTimeUtc = to;
-                t.ComputeFirstFireTimeUtc(cal);
             }
-
-            // TODO: this method could be more efficient by using logic specific
-            //        to the type of trigger ...
-            while (true)
+            if (!t.EndTimeUtc.HasValue || t.EndTimeUtc.Value > to)
             {
-                DateTimeOffset? d = t.GetNextFireTimeUtc();
-                if (d.HasValue)
+                t.EndTimeUtc = to;
+            }
+            t.ComputeFirstFireTimeUtc(calendar);
+        }
+
+        // TODO: this method could be more efficient by using logic specific
+        //        to the type of trigger ...
+        while (true)
+        {
+            DateTimeOffset? d = t.GetNextFireTimeUtc();
+            if (d.HasValue)
+            {
+                if (d.Value < from)
                 {
-                    if (d.Value < from)
-                    {
-                        t.Triggered(cal);
-                        continue;
-                    }
-                    if (d.Value > to)
-                    {
-                        break;
-                    }
-                    lst.Add(d.Value);
-                    t.Triggered(cal);
+                    t.Triggered(calendar);
+                    continue;
                 }
-                else
+                if (d.Value > to)
                 {
                     break;
                 }
+                lst.Add(d.Value);
+                t.Triggered(calendar);
             }
-            return lst.AsReadOnly();
+            else
+            {
+                break;
+            }
         }
+        return lst.AsReadOnly();
     }
 }
